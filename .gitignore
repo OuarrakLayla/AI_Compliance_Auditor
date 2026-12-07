@@ -5,3 +5,5 @@ __pycache__/
 
 reports/*
 !reports/.gitkeep
+chroma_db/
+chroma_db_local/

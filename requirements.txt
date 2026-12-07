@@ -3,3 +3,9 @@ streamlit
 python-dotenv
 pydantic
 pypdf
+langchain-text-splitters
+langchain-google-genai
+langchain-chroma
+chromadb
+fastembed
+langchain-community
