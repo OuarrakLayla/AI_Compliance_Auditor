@@ -1,11 +1,18 @@
+# Orchestration & contrats
 langgraph
-streamlit
+pydantic>=2
 python-dotenv
-pydantic
+# LLM (Groq par défaut ; mode simulé sans clé)
+groq
+# RAG (dépôt d'origine)
 pypdf
 langchain-text-splitters
-langchain-google-genai
 langchain-chroma
+langchain-community
 chromadb
 fastembed
-langchain-community
+# Interface & rapport
+flask
+reportlab
+# Tests
+pytest

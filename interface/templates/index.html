@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block titre %}Nouvel audit{% endblock %}
+{% block contenu %}
+<div class="carte entree">
+  <h2>Décrire le système d'IA à auditer</h2>
+  <p class="muted">Mode LLM : <b>{{ mode }}</b>{% if mode == 'mock' %} (règles déterministes, sans clé Groq){% endif %}.
+    Décrivez la finalité, les données traitées, les personnes concernées, les modèles utilisés et l'hébergement.</p>
+  <form method="post" action="{{ url_for('lancer_audit') }}" id="f">
+    <label for="nom">Nom du système</label><input id="nom" name="nom" required>
+    <label for="organisation">Organisation</label><input id="organisation" name="organisation">
+    <label for="pays">Hébergement / fournisseurs</label><input id="pays" name="pays">
+    <label for="description">Description</label><textarea id="description" name="description" required minlength="20"></textarea>
+    <p><button type="submit">Lancer l'audit</button>
+       <button type="button" onclick="exemple()" style="background:#718096">Charger l'auto-évaluation</button></p>
+  </form>
+</div>
+
+<div class="carte">
+  <h2>Audits (file de revue humaine)</h2>
+  {% if audits %}
+  <table><tr><th>Date</th><th>Système</th><th>AI Act</th><th>Risque</th><th>Statut</th></tr>
+  {% for id, a in audits %}
+    {% set ev = a.etat.evaluation %}
+    <tr><td>{{ a.cree_le.replace('T',' ') }}</td>
+      <td><a href="{{ url_for('voir_audit', id_exec=id) }}">{{ a.etat.entree.nom }}</a></td>
+      <td><span class="badge b-{{ ev.niveau_ai_act }}">{{ ev.niveau_ai_act.replace('_',' ') }}</span></td>
+      <td><span class="badge b-{{ ev.niveau_risque_global|replace('é','e') }}">{{ ev.niveau_risque_global }}</span></td>
+      <td><span class="badge b-{{ a.statut }}">{{ a.statut.replace('_',' ') }}</span></td></tr>
+  {% endfor %}</table>
+  {% else %}<p class="muted">Aucun audit pour l'instant.</p>{% endif %}
+</div>
+<script>
+const EX = {{ exemple|safe }};
+function exemple(){ for (const [k,v] of [["nom",EX.nom],["organisation",EX.organisation],["pays",EX.pays_hebergement],["description",EX.description]]) document.getElementById(k).value=v; }
+</script>
+{% endblock %}

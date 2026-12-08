@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block titre %}Conformité IA{% endblock %} — Projet 50</title>
+<style>
+  :root { --rouge:#E53E3E; --gris:#4A5568; --vert:#38A169; --fond:#F7FAFC; --bord:#E2E8F0; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--fond); color:#1A202C; }
+  header { background:var(--gris); color:#fff; padding:14px 28px; display:flex; justify-content:space-between; align-items:center; }
+  header a { color:#fff; text-decoration:none; font-weight:600; }
+  main { max-width:1050px; margin:24px auto; padding:0 20px; }
+  .carte { background:#fff; border:1px solid var(--bord); border-radius:10px; padding:20px 24px; margin-bottom:18px; }
+  .carte h2 { margin-top:0; font-size:1.1rem; }
+  .entree { border-left:5px solid var(--rouge); } .llm { border-left:5px solid var(--gris); } .outil { border-left:5px solid var(--vert); }
+  label { display:block; font-weight:600; margin:12px 0 4px; }
+  input, textarea { width:100%; padding:9px 11px; border:1px solid #CBD5E0; border-radius:7px; font:inherit; }
+  textarea { min-height:170px; }
+  button { padding:10px 18px; border:0; border-radius:7px; font-weight:600; cursor:pointer; color:#fff; background:var(--gris); }
+  button.vert { background:var(--vert); } button.rouge { background:var(--rouge); }
+  table { width:100%; border-collapse:collapse; font-size:.92rem; }
+  th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--bord); vertical-align:top; }
+  th { background:#EDF2F7; }
+  .badge { display:inline-block; padding:2px 10px; border-radius:20px; font-size:.82rem; font-weight:600; background:#EDF2F7; }
+  .b-eleve, .b-haut_risque, .b-interdit, .b-rejete { background:#FED7D7; color:#9B2C2C; }
+  .b-modere, .b-transparence, .b-en_attente { background:#FEEBC8; color:#9C4221; }
+  .b-faible, .b-minimal, .b-valide { background:#C6F6D5; color:#22543D; }
+  .flash { background:#FFFAF0; border:1px solid #F6AD55; padding:10px 14px; border-radius:7px; margin-bottom:14px; }
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+  .kpi { background:#fff; border:1px solid var(--bord); border-radius:10px; padding:14px; }
+  .kpi .v { font-size:1.4rem; font-weight:700; margin-top:4px; }
+  .muted { color:#718096; font-size:.88rem; }
+  pre { white-space:pre-wrap; font-family:inherit; margin:0; }
+  details summary { cursor:pointer; font-weight:600; }
+</style>
+</head>
+<body>
+<header><a href="{{ url_for('index') }}">Vérification de conformité des systèmes d'IA</a>
+  <span class="muted" style="color:#E2E8F0">RGPD · AI Act · CNIL</span></header>
+<main>
+  {% with msgs = get_flashed_messages() %}{% for m in msgs %}<div class="flash">{{ m }}</div>{% endfor %}{% endwith %}
+  {% block contenu %}{% endblock %}
+</main>
+</body>
+</html>

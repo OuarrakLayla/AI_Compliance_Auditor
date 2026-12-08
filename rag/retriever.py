@@ -1,5 +1,9 @@
 from langchain_community.embeddings.fastembed import FastEmbedEmbeddings
 from langchain_chroma import Chroma
+from pathlib import Path
+
+# Chemin absolu : fonctionne quel que soit le dossier de lancement
+CHROMA_DIR = str(Path(__file__).resolve().parent.parent / "chroma_db_local")
 
 
 # Chargement du modèle local
@@ -12,7 +16,7 @@ embeddings = FastEmbedEmbeddings(
 db = Chroma(
     collection_name="regulatory_documents_local",
     embedding_function=embeddings,
-    persist_directory="chroma_db_local"
+    persist_directory=CHROMA_DIR
 )
 
 

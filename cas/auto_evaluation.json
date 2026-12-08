@@ -1,0 +1,6 @@
+{
+  "nom": "Agent de vérification de conformité (auto-évaluation)",
+  "organisation": "Master AI Systems Engineering - FS Ben M'Sik",
+  "pays_hebergement": "Application locale ; appels à l'API Groq hébergée aux États-Unis",
+  "description": "Système multi-agents (LangGraph) qui audite la conformité RGPD et AI Act d'autres systèmes d'IA. Un utilisateur (DPO ou juriste) saisit la description d'un système : elle peut contenir le nom de l'organisation, les noms et adresses email de contacts et des informations sur les données traitées. Quatre agents LLM (Groq, États-Unis) analysent la description : cartographie des flux, base légale, évaluation des risques, rédaction d'une AIPD. Les traces d'exécution (journal JSONL avec les entrées et sorties) sont conservées localement. Le rapport PDF est validé par un humain avant diffusion ; le système ne prend aucune décision automatiquement."
+}
