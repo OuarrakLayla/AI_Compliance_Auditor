@@ -1,217 +1,698 @@
-"""Contrats de données (Pydantic v2) entre les agents.
+"""Contrats de données Pydantic v2 entre les agents.
 
-Chaque agent produit un objet typé et validé : le LLM produit du JSON,
-le code valide avant toute utilisation (Chapitre 1, §5.1).
-Ce fichier est le CONTRAT partagé avec le binôme (RAG + Agent 2).
+Chaque agent produit un objet typé et validé.
+Le LLM produit du JSON et Pydantic valide les données avant utilisation.
+
+Agents :
+- Agent 1 : Cartographe-Flux
+- Agent 2 : Vérificateur-Base-Légale
+- Agent 3 : Évaluateur-Risque
+- Agent 4 : Rédacteur-AIPD
+
+Les contrats partagés sont conservés pour assurer la compatibilité
+entre les agents.
 """
+
 from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from schemas.legal_analysis import LegalAnalysis   # contrat de l'Agent 2 (dépôt d'origine)
+from schemas.legal_analysis import LegalAnalysis
 
-# ---------------------------------------------------------------------------
-# Entrée : description du système d'IA à auditer (bloc ROUGE)
-# ---------------------------------------------------------------------------
+
+# ============================================================
+# ENTRÉE : DESCRIPTION DU SYSTÈME D'IA
+# ============================================================
 
 
 class DescriptionSysteme(BaseModel):
-    nom: str = Field(min_length=1)
-    description: str = Field(min_length=20, description="Finalité, fonctionnement, données, utilisateurs")
-    organisation: str = "Non précisée"
-    pays_hebergement: str = "Non précisé"
+    """Informations fournies par l'utilisateur sur le système à auditer."""
+
+    nom: str = Field(
+        min_length=1,
+        description="Nom du système d'intelligence artificielle."
+    )
+
+    description: str = Field(
+        min_length=20,
+        description=(
+            "Description du fonctionnement, des finalités, "
+            "des données traitées et des utilisateurs."
+        )
+    )
+
+    organisation: str = Field(
+        default="Non précisée",
+        description="Organisation responsable du système."
+    )
+
+    pays_hebergement: str = Field(
+        default="Non précisé",
+        description="Pays dans lequel le système est hébergé."
+    )
 
 
-# ---------------------------------------------------------------------------
-# RAG (binôme) : extrait de texte réglementaire
-# ---------------------------------------------------------------------------
+# ============================================================
+# RAG : EXTRAITS RÉGLEMENTAIRES
+# ============================================================
+
 
 SourceTexte = Literal["RGPD", "AI Act", "CNIL"]
 
 
 class Extrait(BaseModel):
+    """Extrait réglementaire retourné par le système RAG."""
+
     source: SourceTexte
-    article: str            # ex. "Art. 35", "Annexe III", "Considérants" ou nom d'un guide CNIL
+    article: str
     titre: str
     texte: str
+
     score: float = 0.0
-    document: str = ""      # fichier d'origine, ex. "RGPD_2016_679_FR.pdf"
-    page: Optional[int] = None   # page du PDF (1 = première page)
+
+    document: str = ""
+    page: Optional[int] = None
 
     @property
     def reference(self) -> str:
-        page = f", p. {self.page}" if self.page else ""
-        return f"{self.source} — {self.article} ({self.document}{page})"
+        """Construit une référence documentaire lisible."""
+
+        page = f", p. {self.page}" if self.page is not None else ""
+
+        return (
+            f"{self.source} — {self.article} "
+            f"({self.document}{page})"
+        )
 
 
-# ---------------------------------------------------------------------------
-# Agent 1 : Cartographe-Flux
-# ---------------------------------------------------------------------------
+# ============================================================
+# AGENT 1 : CARTOGRAPHE-FLUX
+# ============================================================
+
+
+# Valeur unique utilisée quand une information est absente de la description.
+INCONNU = "Non précisée"
+
+# Réponse fermée qui autorise l'incertitude.
+Incertain = Literal["oui", "non", "inconnu"]
+
+
+# ------------------------------------------------------------
+# Catégories de données
+# ------------------------------------------------------------
+
 
 CategorieDonnee = Literal[
-    "identification", "contact", "professionnelle", "financiere",
-    "localisation", "connexion_technique", "contenu_utilisateur",
-    "sante", "biometrique", "origine_ethnique", "opinions_politiques",
-    "convictions_religieuses", "appartenance_syndicale", "genetique",
-    "vie_sexuelle", "infractions_penales", "autre",
+    "identification",
+    "contact",
+    "professionnelle",
+    "financiere",
+    "localisation",
+    "connexion_technique",
+    "contenu_utilisateur",
+    "sante",
+    "biometrique",
+    "origine_ethnique",
+    "opinions_politiques",
+    "convictions_religieuses",
+    "appartenance_syndicale",
+    "genetique",
+    "vie_sexuelle",
+    "infractions_penales",
+    "autre",
 ]
 
+
+# Catégories particulières relevant de l'article 9 du RGPD.
+# Attention : les données biométriques relèvent de l'article 9
+# lorsqu'elles sont traitées aux fins d'identifier une personne
+# physique de manière unique.
+#
+# Les données relatives aux infractions pénales relèvent
+# d'un régime distinct : article 10 du RGPD.
+
 CATEGORIES_SENSIBLES = {
-    "sante", "biometrique", "origine_ethnique", "opinions_politiques",
-    "convictions_religieuses", "appartenance_syndicale", "genetique",
+    "sante",
+    "biometrique",
+    "origine_ethnique",
+    "opinions_politiques",
+    "convictions_religieuses",
+    "appartenance_syndicale",
+    "genetique",
     "vie_sexuelle",
 }
 
 
 class DonneeTraitee(BaseModel):
-    nom: str
+    """Description d'une donnée traitée par le système d'IA."""
+
+    nom: str = Field(
+        min_length=1,
+        description="Nom précis de la donnée."
+    )
+
     categorie: CategorieDonnee
-    personnes_concernees: str
-    source: str
-    duree_conservation: str = "Non précisée"
+
+    personnes_concernees: str = Field(
+        min_length=1,
+        description="Personnes auxquelles la donnée se rapporte."
+    )
+
+    source: str = Field(
+        min_length=1,
+        description="Origine ou source de collecte de la donnée."
+    )
+
+    duree_conservation: str = Field(
+        default=INCONNU,
+        description="Durée de conservation annoncée ou constatée."
+    )
+
+    justification: str = Field(
+        default=INCONNU,
+        description=(
+            "Élément de la description qui justifie "
+            "l'identification de cette donnée."
+        )
+    )
+
+    statut_identification: Literal[
+        "confirmee",
+        "a_confirmer",
+    ] = "a_confirmer"
 
     @property
     def sensible(self) -> bool:
+        """Indicateur de vigilance pour les catégories de l'article 9.
+
+        Ce résultat n'est pas une conclusion juridique automatique.
+        Le cas des données biométriques doit être vérifié.
+        """
+
         return self.categorie in CATEGORIES_SENSIBLES
+
+    @property
+    def donnee_penale(self) -> bool:
+        """Indique une donnée relevant potentiellement de l'article 10."""
+
+        return self.categorie == "infractions_penales"
+
+
+# ------------------------------------------------------------
+# Acteurs du système
+# ------------------------------------------------------------
+
+
+RoleActeur = Literal[
+    "utilisateur",
+    "personne_concernee",
+    "responsable_traitement",
+    "sous_traitant",
+    "destinataire",
+    "inconnu",
+]
+
+
+class Acteur(BaseModel):
+    """Personne ou organisation intervenant autour du système."""
+
+    nom: str = Field(
+        min_length=1,
+        description="Nom ou rôle de l'acteur."
+    )
+
+    role: RoleActeur = "inconnu"
+
+
+# ------------------------------------------------------------
+# Stockage des données
+# ------------------------------------------------------------
+
+
+class Stockage(BaseModel):
+    """Lieu de conservation des données."""
+
+    lieu: str = Field(
+        min_length=1,
+        description="Système ou base de stockage."
+    )
+
+    pays: str = Field(
+        default=INCONNU,
+        description="Pays dans lequel les données sont stockées."
+    )
+
+    donnees: list[str] = Field(
+        default_factory=list,
+        description="Données conservées à cet endroit."
+    )
+
+
+# ------------------------------------------------------------
+# Composants d'intelligence artificielle
+# ------------------------------------------------------------
+
+
+class ComposantIA(BaseModel):
+    """Modèle ou API d'IA, avec son fournisseur et son hébergement."""
+
+    nom: str = Field(
+        min_length=1,
+        description="Nom du modèle ou de l'API d'IA."
+    )
+
+    fournisseur: str = Field(
+        default=INCONNU,
+        description="Organisation qui fournit le modèle."
+    )
+
+    pays_hebergement: str = Field(
+        default=INCONNU,
+        description="Pays dans lequel le modèle est exécuté."
+    )
+
+
+# ------------------------------------------------------------
+# Supervision humaine
+# ------------------------------------------------------------
+
+
+class SupervisionHumaine(BaseModel):
+    """Intervention humaine dans le fonctionnement du système."""
+
+    presente: Incertain = "inconnu"
+
+    description: str = INCONNU
+
+
+# ------------------------------------------------------------
+# Flux de données
+# ------------------------------------------------------------
 
 
 class Flux(BaseModel):
-    origine: str
-    destination: str
-    donnees: list[str]
-    hors_ue: bool = False
+    """Représente un flux de données entre deux composants.
+
+    Le statut du transfert et sa localisation géographique
+    sont deux informations indépendantes.
+
+    Exemple :
+    - statut_transfert = confirme
+    - hors_ue = None
+
+    Cela signifie que le flux existe, mais que sa destination
+    géographique reste inconnue.
+    """
+
+    origine: str = Field(
+        min_length=1,
+        description="Composant ou acteur à l'origine du flux."
+    )
+
+    destination: str = Field(
+        min_length=1,
+        description="Composant ou acteur qui reçoit les données."
+    )
+
+    donnees: list[str] = Field(
+        default_factory=list,
+        description="Données transportées par ce flux."
+    )
+
+    hors_ue: Optional[bool] = Field(
+        default=None,
+        description=(
+            "True si la destination hors UE est confirmée, "
+            "False si la destination dans l'UE est confirmée, "
+            "None si la localisation est inconnue."
+        )
+    )
+
+    destination_pays: str = Field(
+        default=INCONNU,
+        description="Pays de destination des données."
+    )
+
+    statut_transfert: Literal[
+        "confirme",
+        "a_verifier",
+        "non_identifie",
+    ] = Field(
+        default="non_identifie",
+        description=(
+            "Indique si le flux est confirmé, à vérifier "
+            "ou non identifié."
+        )
+    )
+
     description: str = ""
+
+    @model_validator(mode="after")
+    def _coherence_transfert(self):
+        """Si la localisation est connue, le flux n'est pas « non identifié »."""
+
+        if self.hors_ue is not None and self.statut_transfert == "non_identifie":
+            self.statut_transfert = "confirme"
+
+        return self
+
+
+# ------------------------------------------------------------
+# Cartographie globale
+# ------------------------------------------------------------
 
 
 class Cartographie(BaseModel):
-    finalites: list[str] = Field(min_length=1)
-    donnees: list[DonneeTraitee] = Field(min_length=1)
-    flux: list[Flux] = Field(default_factory=list)
-    destinataires: list[str] = Field(default_factory=list)
-    composants_ia: list[str] = Field(default_factory=list)
-    decisions_automatisees: bool = False
-    grande_echelle: bool = False
-    personnes_vulnerables: bool = False
+    """Résultat structuré de l'Agent 1 : Cartographe-Flux."""
+
+    finalites: list[str] = Field(
+        min_length=1,
+        description="Finalités du traitement des données."
+    )
+
+    donnees: list[DonneeTraitee] = Field(
+        default_factory=list,
+        description="Données personnelles identifiées ou à confirmer."
+    )
+
+    statut_donnees_personnelles: Literal[
+        "identifiees",
+        "non_identifiees",
+        "a_confirmer",
+    ] = "a_confirmer"
+
+    flux: list[Flux] = Field(
+        default_factory=list,
+        description="Flux de données entre les composants."
+    )
+
+    destinataires: list[str] = Field(
+        default_factory=list,
+        description="Destinataires des données."
+    )
+
+    composants_ia: list[str] = Field(
+        default_factory=list,
+        description="Modèles, API et composants d'intelligence artificielle."
+    )
+
+    # None signifie que la description ne permet pas de conclure.
+    decisions_automatisees: Optional[bool] = None
+
+    grande_echelle: Optional[bool] = None
+
+    personnes_vulnerables: Optional[bool] = None
+
+    # Informations complémentaires de l'Agent 1.
+
+    acteurs: list[Acteur] = Field(
+        default_factory=list,
+        description="Utilisateurs, personnes concernées et autres acteurs."
+    )
+
+    stockage: list[Stockage] = Field(
+        default_factory=list,
+        description="Lieux de stockage des données."
+    )
+
+    traitements: list[str] = Field(
+        default_factory=list,
+        description="Étapes de traitement réalisées."
+    )
+
+    composants_ia_detail: list[ComposantIA] = Field(
+        default_factory=list,
+        description="Détails des modèles, fournisseurs et pays d'hébergement."
+    )
+
+    sorties: list[str] = Field(
+        default_factory=list,
+        description="Résultats produits par le système."
+    )
+
+    supervision_humaine: SupervisionHumaine = Field(
+        default_factory=SupervisionHumaine,
+        description="Intervention humaine dans le système."
+    )
+
+    informations_manquantes: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Informations nécessaires à la cartographie "
+            "mais absentes de la description."
+        )
+    )
+
+    @model_validator(mode="after")
+    def verifier_coherence_donnees(self):
+        """Le code corrige l'incohérence au lieu de faire échouer l'agent."""
+
+        if not self.donnees:
+            # Aucune donnée : le statut « identifiees » est impossible.
+            if self.statut_donnees_personnelles == "identifiees":
+                self.statut_donnees_personnelles = "a_confirmer"
+            return self
+
+        if all(d.statut_identification == "confirmee" for d in self.donnees):
+            self.statut_donnees_personnelles = "identifiees"
+        else:
+            self.statut_donnees_personnelles = "a_confirmer"
+
+        return self
 
     @property
     def a_donnees_sensibles(self) -> bool:
+        """Indicateur de vigilance pour les catégories de l'article 9."""
+
         return any(d.sensible for d in self.donnees)
 
     @property
+    def a_donnees_penales(self) -> bool:
+        """Indique si des données pénales ont été identifiées."""
+
+        return any(d.donnee_penale for d in self.donnees)
+
+    @property
     def a_transferts_hors_ue(self) -> bool:
-        return any(f.hors_ue for f in self.flux)
+        """Indique si au moins un transfert hors UE est confirmé."""
+
+        return any(f.hors_ue is True for f in self.flux)
+
+    @property
+    def transferts_a_verifier(self) -> bool:
+        """Indique si au moins un transfert doit être vérifié."""
+
+        return any(
+            f.statut_transfert == "a_verifier"
+            for f in self.flux
+        )
 
 
-# ---------------------------------------------------------------------------
-# Agent 2 : Vérificateur-Base-Légale (binôme)
-# ---------------------------------------------------------------------------
+# ============================================================
+# AGENT 2 : VÉRIFICATEUR-BASE-LÉGALE
+# ============================================================
+
 
 BaseLegale = Literal[
-    "consentement", "contrat", "obligation_legale",
-    "interets_vitaux", "mission_interet_public", "interets_legitimes",
+    "consentement",
+    "contrat",
+    "obligation_legale",
+    "interets_vitaux",
+    "mission_interet_public",
+    "interets_legitimes",
 ]
 
 
 class AnalyseFinalite(BaseModel):
+    """Analyse juridique d'une finalité de traitement."""
+
     finalite: str
+
     base_legale: BaseLegale
+
     justification: str
-    articles: list[str] = Field(default_factory=list)
+
+    articles: list[str] = Field(
+        default_factory=list
+    )
+
     conforme: bool
-    points_attention: list[str] = Field(default_factory=list)
+
+    points_attention: list[str] = Field(
+        default_factory=list
+    )
 
 
 class VerificationBaseLegale(BaseModel):
-    analyses: list[AnalyseFinalite] = Field(min_length=1)
-    exception_art9: Optional[str] = None   # si données sensibles
+    """Résultat de la vérification juridique de l'Agent 2."""
+
+    analyses: list[AnalyseFinalite] = Field(
+        min_length=1
+    )
+
+    exception_art9: Optional[str] = None
+
     transferts_encadres: Optional[bool] = None
-    analyse_juridique: Optional[LegalAnalysis] = None   # obligations sourcées (document + page), schéma du dépôt
-    sources: list[Extrait] = Field(default_factory=list)
+
+    analyse_juridique: Optional[LegalAnalysis] = None
+
+    sources: list[Extrait] = Field(
+        default_factory=list
+    )
 
 
-# ---------------------------------------------------------------------------
-# Agent 3 : Évaluateur-Risque
-# ---------------------------------------------------------------------------
+# ============================================================
+# AGENT 3 : ÉVALUATEUR-RISQUE
+# ============================================================
 
-NiveauAIAct = Literal["interdit", "haut_risque", "transparence", "minimal"]
+
+NiveauAIAct = Literal[
+    "interdit",
+    "haut_risque",
+    "transparence",
+    "minimal",
+]
+
 
 DomaineAnnexeIII = Literal[
-    "aucun", "biometrie", "infrastructures_critiques", "education",
-    "emploi", "services_essentiels", "repression", "migration",
+    "aucun",
+    "biometrie",
+    "infrastructures_critiques",
+    "education",
+    "emploi",
+    "services_essentiels",
+    "repression",
+    "migration",
     "justice_democratie",
 ]
 
 
 class CriteresG29(BaseModel):
-    """Les 9 critères du G29 (WP248), notés 0/1 par le LLM ; le CODE fait la somme."""
+    """Les neuf critères du G29 (WP248).
+
+    Le LLM fournit les valeurs 0/1.
+    Le code calcule le total.
+    """
+
     evaluation_notation: Literal[0, 1]
+
     decision_automatique_effet_juridique: Literal[0, 1]
+
     surveillance_systematique: Literal[0, 1]
+
     donnees_sensibles: Literal[0, 1]
+
     grande_echelle: Literal[0, 1]
+
     croisement_donnees: Literal[0, 1]
+
     personnes_vulnerables: Literal[0, 1]
+
     usage_innovant: Literal[0, 1]
+
     exclusion_droit_service: Literal[0, 1]
 
     def total(self) -> int:
+        """Calcule le nombre de critères satisfaits."""
+
         return sum(self.model_dump().values())
 
 
-Echelle = Literal[1, 2, 3, 4]   # 1 négligeable, 2 limitée, 3 importante, 4 maximale
+Echelle = Literal[1, 2, 3, 4]
 
-TypeRisque = Literal["acces_illegitime", "modification_non_desiree", "disparition_donnees"]
+
+TypeRisque = Literal[
+    "acces_illegitime",
+    "modification_non_desiree",
+    "disparition_donnees",
+]
 
 
 class RisqueCNIL(BaseModel):
+    """Risque relatif à la sécurité et à la vie privée."""
+
     type: TypeRisque
+
     sources_risque: list[str]
+
     impacts: list[str]
+
     gravite: Echelle
+
     vraisemblance: Echelle
-    mesures: list[str] = Field(min_length=1)
+
+    mesures: list[str] = Field(
+        min_length=1
+    )
 
     @property
     def score(self) -> int:
+        """Score calculé à partir de la gravité et de la vraisemblance."""
+
         return self.gravite * self.vraisemblance
 
     @property
     def niveau(self) -> str:
-        # Convention du projet (documentée dans le README) : calculée par le code.
+        """Détermine le niveau selon la convention du projet."""
+
         if self.gravite >= 3 and self.vraisemblance >= 3:
             return "élevé"
+
         if self.score >= 6:
             return "modéré"
+
         return "faible"
 
 
 class PropositionRisque(BaseModel):
-    """Sortie brute du LLM (avant application des règles déterministes)."""
+    """Proposition initiale produite par le LLM."""
+
     domaine_annexe_iii: DomaineAnnexeIII
+
     pratique_interdite: bool
+
     interaction_directe_humains: bool
+
     genere_contenu_synthetique: bool
+
     justification_ai_act: str
+
     criteres_g29: CriteresG29
-    risques: list[RisqueCNIL] = Field(min_length=3, max_length=3)
+
+    risques: list[RisqueCNIL] = Field(
+        min_length=3,
+        max_length=3
+    )
 
 
 class EvaluationRisque(BaseModel):
-    """Sortie finale de l'Agent 3 : proposition LLM + verdicts calculés par le code."""
+    """Évaluation finale produite par l'Agent 3."""
+
     proposition: PropositionRisque
+
     niveau_ai_act: NiveauAIAct
+
     obligations_ai_act: list[str]
+
     total_g29: int
+
     aipd_obligatoire: bool
+
     motif_aipd: str
-    niveau_risque_global: Literal["faible", "modéré", "élevé"]
+
+    niveau_risque_global: Literal[
+        "faible",
+        "modéré",
+        "élevé",
+    ]
 
 
-# ---------------------------------------------------------------------------
-# Agent 4 : Rédacteur-AIPD (+ Critique)
-# ---------------------------------------------------------------------------
+# ============================================================
+# AGENT 4 : RÉDACTEUR-AIPD ET CRITIQUE
+# ============================================================
+
 
 SECTIONS_AIPD = [
     "1. Contexte du traitement",
@@ -224,38 +705,69 @@ SECTIONS_AIPD = [
 
 
 class SectionAIPD(BaseModel):
+    """Une section du rapport AIPD."""
+
     titre: str
-    contenu: str = Field(min_length=30)
+
+    contenu: str = Field(
+        min_length=30
+    )
 
 
 class AIPD(BaseModel):
+    """Rapport final d'analyse d'impact."""
+
     titre: str
-    sections: list[SectionAIPD] = Field(min_length=1)
-    articles_cites: list[str] = Field(default_factory=list)
+
+    sections: list[SectionAIPD] = Field(
+        min_length=1
+    )
+
+    articles_cites: list[str] = Field(
+        default_factory=list
+    )
+
     risques_residuels: str = ""
 
 
 class Critique(BaseModel):
-    erreurs_deterministes: list[str]   # rétroaction externe (code)
-    remarques_llm: list[str] = Field(default_factory=list)
+    """Résultat de la vérification du rapport."""
+
+    erreurs_deterministes: list[str]
+
+    remarques_llm: list[str] = Field(
+        default_factory=list
+    )
 
     @property
     def ok(self) -> bool:
         return not self.erreurs_deterministes
 
 
-# ---------------------------------------------------------------------------
-# État partagé LangGraph
-# ---------------------------------------------------------------------------
+# ============================================================
+# ÉTAT PARTAGÉ LANGGRAPH
+# ============================================================
 
 
 class EtatAudit(BaseModel):
+    """État partagé entre les différents agents."""
+
     entree: DescriptionSysteme
+
     cartographie: Optional[Cartographie] = None
+
     base_legale: Optional[VerificationBaseLegale] = None
+
     evaluation: Optional[EvaluationRisque] = None
+
     aipd: Optional[AIPD] = None
-    critiques: list[Critique] = Field(default_factory=list)
+
+    critiques: list[Critique] = Field(
+        default_factory=list
+    )
+
     iteration: int = 0
+
     erreur: Optional[str] = None
+
     id_execution: str = ""
