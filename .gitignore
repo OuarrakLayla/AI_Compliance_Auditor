@@ -7,3 +7,9 @@ reports/*
 !reports/.gitkeep
 chroma_db/
 chroma_db_local/
+# fichiers générés
+.cache_corpus.json
+traces/*.jsonl
+reports/output/*.pdf
+reports/file_revue.json
+.pytest_cache/

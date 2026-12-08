@@ -1,7 +1,13 @@
 from langchain_community.embeddings.fastembed import FastEmbedEmbeddings
 from langchain_chroma import Chroma
+from pathlib import Path
 
-from knowledge_base import load_documents, split_documents
+try:                                    # lancé comme module : python -m rag.build_local_vector_db
+    from rag.knowledge_base import load_documents, split_documents
+except ImportError:                     # lancé comme script : python rag/build_local_vector_db.py
+    from knowledge_base import load_documents, split_documents
+
+CHROMA_DIR = str(Path(__file__).resolve().parent.parent / "chroma_db_local")
 
 print("1. Chargement du modèle local...")
 
@@ -22,7 +28,7 @@ print("\n3. Création de la base vectorielle locale...")
 db = Chroma(
     collection_name="regulatory_documents_local",
     embedding_function=embeddings,
-    persist_directory="chroma_db_local"
+    persist_directory=CHROMA_DIR
 )
 
 existing_count = db._collection.count()

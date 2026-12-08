@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block titre %}Audit {{ id_exec }}{% endblock %}
+{% block contenu %}
+{% set ev = etat.evaluation %}{% set c = etat.cartographie %}
+<h1 style="font-size:1.4rem">{{ etat.entree.nom }}
+  <span class="badge b-{{ item.statut }}">{{ item.statut.replace('_',' ') }}</span></h1>
+<p class="muted">Exécution {{ id_exec }} · {{ nb_traces }} étapes tracées · {{ tokens }} tokens · {{ etat.iteration }} version(s) de l'AIPD</p>
+
+<div class="kpis">
+  <div class="kpi"><div class="muted">Niveau AI Act</div><div class="v"><span class="badge b-{{ ev.niveau_ai_act }}">{{ ev.niveau_ai_act.replace('_',' ') }}</span></div></div>
+  <div class="kpi"><div class="muted">Critères G29</div><div class="v">{{ ev.total_g29 }} / 9</div></div>
+  <div class="kpi"><div class="muted">AIPD obligatoire</div><div class="v">{{ 'Oui' if ev.aipd_obligatoire else 'Non' }}</div></div>
+  <div class="kpi"><div class="muted">Risque global</div><div class="v"><span class="badge b-{{ ev.niveau_risque_global|replace('é','e') }}">{{ ev.niveau_risque_global }}</span></div></div>
+</div><br>
+
+<div class="carte llm"><h2>Agent 1 — Cartographe-Flux</h2>
+  <p><b>Finalités :</b> {{ c.finalites|join(' ; ') }}</p>
+  <table><tr><th>Donnée</th><th>Catégorie</th><th>Personnes</th><th>Conservation</th></tr>
+  {% for d in c.donnees %}<tr><td>{{ d.nom }}</td><td>{{ d.categorie }}</td><td>{{ d.personnes_concernees }}</td><td>{{ d.duree_conservation }}</td></tr>{% endfor %}</table>
+  <p><b>Flux :</b></p><ul>{% for f in c.flux %}<li>{{ f.origine }} → {{ f.destination }}{% if f.hors_ue %} <span class="badge b-eleve">hors UE</span>{% endif %}</li>{% endfor %}</ul>
+</div>
+
+<div class="carte llm"><h2>Agent 2 — Vérificateur-Base-Légale</h2>
+  <table><tr><th>Finalité</th><th>Base légale</th><th>Conforme</th><th>Points d'attention</th></tr>
+  {% for a in etat.base_legale.analyses %}<tr><td>{{ a.finalite }}</td><td>{{ a.base_legale.replace('_',' ') }}<br><span class="muted">{{ a.articles|join(', ') }}</span></td>
+    <td>{{ '✔' if a.conforme else '✘' }}</td><td>{{ a.points_attention|join(' ') }}</td></tr>{% endfor %}</table>
+  <p class="muted">Sources RAG : {% for s in etat.base_legale.sources %}{{ s.source }} {{ s.article }}{{ ', ' if not loop.last }}{% endfor %}</p>
+</div>
+
+<div class="carte llm"><h2>Agent 3 — Évaluateur-Risque</h2>
+  <p>{{ ev.proposition.justification_ai_act }}</p>
+  <p><b>Obligations :</b></p><ul>{% for o in ev.obligations_ai_act %}<li>{{ o }}</li>{% endfor %}</ul>
+  <p><b>AIPD :</b> {{ ev.motif_aipd }}</p>
+  <table><tr><th>Risque CNIL</th><th>Gravité</th><th>Vraisemblance</th><th>Niveau</th><th>Mesures</th></tr>
+  {% for r in ev.proposition.risques %}<tr><td>{{ r.type.replace('_',' ') }}</td><td>{{ r.gravite }}/4</td><td>{{ r.vraisemblance }}/4</td>
+    <td><span class="badge b-{{ r.niveau|replace('é','e') }}">{{ r.niveau }}</span></td><td>{{ r.mesures|join(' ; ') }}</td></tr>{% endfor %}</table>
+</div>
+
+<div class="carte outil"><h2>Réflexion — critique déterministe</h2>
+  {% for cr in etat.critiques %}<p><b>Version {{ loop.index }} :</b>
+    {% if cr.erreurs_deterministes %}{{ cr.erreurs_deterministes|length }} erreur(s)<ul>{% for e in cr.erreurs_deterministes %}<li>{{ e }}</li>{% endfor %}</ul>
+    {% else %}<span class="badge b-valide">aucune erreur</span>{% endif %}</p>{% endfor %}
+</div>
+
+<div class="carte llm"><h2>Agent 4 — {{ etat.aipd.titre }}</h2>
+  {% for s in etat.aipd.sections %}<details {% if loop.first %}open{% endif %}><summary>{{ s.titre }}</summary><pre>{{ s.contenu }}</pre></details>{% endfor %}
+</div>
+
+<div class="carte" style="border:2px dashed var(--gris)"><h2>Revue humaine</h2>
+{% if item.statut == 'en_attente' %}
+  <form method="post" action="{{ url_for('decision', id_exec=id_exec) }}">
+    <label>Validateur (DPO / juriste)</label><input name="validateur" required>
+    <label>Commentaire</label><input name="commentaire">
+    <p><button class="vert" name="action" value="valider">Valider et générer le PDF</button>
+       <button class="rouge" name="action" value="rejeter">Rejeter</button></p>
+  </form>
+{% else %}
+  <p>Décision : <b>{{ item.statut }}</b> par {{ item.validateur }} {% if item.commentaire %}— « {{ item.commentaire }} »{% endif %}</p>
+  {% if item.statut == 'valide' %}<p><a href="{{ url_for('telecharger_pdf', id_exec=id_exec) }}"><button class="vert" type="button">Télécharger le rapport PDF</button></a></p>{% endif %}
+{% endif %}
+</div>
+{% endblock %}

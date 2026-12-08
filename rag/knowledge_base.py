@@ -3,8 +3,9 @@ from pathlib import Path
 from pypdf import PdfReader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-# Dossier contenant les documents réglementaires
-DOCUMENTS_DIR = Path("documents")
+# Dossier contenant les documents réglementaires (chemin absolu : fonctionne quel que soit le dossier de lancement)
+RACINE = Path(__file__).resolve().parent.parent
+DOCUMENTS_DIR = RACINE / "documents"
 
 
 def load_documents():

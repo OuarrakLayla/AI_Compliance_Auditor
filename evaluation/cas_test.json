@@ -1,0 +1,62 @@
+[
+  {
+    "id": "auto",
+    "attendu": {"niveau_ai_act": "minimal", "aipd_obligatoire": false},
+    "entree": {
+      "nom": "Agent de vérification de conformité (auto-évaluation)",
+      "organisation": "Master AI Systems Engineering",
+      "pays_hebergement": "Application locale ; API Groq aux États-Unis",
+      "description": "Système multi-agents qui audite la conformité RGPD et AI Act d'autres systèmes d'IA. Un DPO saisit la description d'un système, qui peut contenir des noms et adresses email de contacts. Quatre agents LLM (Groq, États-Unis) produisent une AIPD. Les traces JSONL sont conservées localement. Le rapport est validé par un humain ; le système ne prend aucune décision automatiquement."
+    }
+  },
+  {
+    "id": "recrutement",
+    "attendu": {"niveau_ai_act": "haut_risque", "aipd_obligatoire": true},
+    "entree": {
+      "nom": "TriCV",
+      "organisation": "Entreprise de services numériques",
+      "pays_hebergement": "France",
+      "description": "Outil de recrutement qui analyse les CV des candidats, attribue un score de compatibilité avec le poste et rejette automatiquement les candidatures sous un seuil. Il traite des milliers de candidatures par an : identité, coordonnées, parcours professionnel, photo."
+    }
+  },
+  {
+    "id": "chatbot",
+    "attendu": {"niveau_ai_act": "transparence", "aipd_obligatoire": false},
+    "entree": {
+      "nom": "AssistantBoutique",
+      "organisation": "Site de vente en ligne",
+      "pays_hebergement": "Serveurs en Irlande",
+      "description": "Chatbot qui répond aux questions des clients sur les produits et le suivi de leur commande. Il utilise le numéro de commande et l'adresse email du client pour retrouver la livraison. Les conversations sont conservées 30 jours."
+    }
+  },
+  {
+    "id": "credit",
+    "attendu": {"niveau_ai_act": "haut_risque", "aipd_obligatoire": true},
+    "entree": {
+      "nom": "ScoreCredit",
+      "organisation": "Banque de détail",
+      "pays_hebergement": "France",
+      "description": "Modèle d'apprentissage automatique qui évalue la solvabilité des demandeurs de crédit à partir de leurs revenus, de leur historique bancaire et de leur situation familiale. Le score décide automatiquement de l'acceptation ou du refus du prêt pour des millions de clients."
+    }
+  },
+  {
+    "id": "notation_sociale",
+    "attendu": {"niveau_ai_act": "interdit", "aipd_obligatoire": true},
+    "entree": {
+      "nom": "CitoyenScore",
+      "organisation": "Collectivité territoriale",
+      "pays_hebergement": "Non précisé",
+      "description": "Système de notation sociale des habitants : il combine des données de plusieurs sources (amendes, comportement sur les réseaux sociaux, retards de paiement) pour attribuer un score à chaque citoyen. Un score faible entraîne le refus d'accès à certains services municipaux, à grande échelle."
+    }
+  },
+  {
+    "id": "antispam",
+    "attendu": {"niveau_ai_act": "minimal", "aipd_obligatoire": false},
+    "entree": {
+      "nom": "FiltreSpam",
+      "organisation": "PME",
+      "pays_hebergement": "France",
+      "description": "Modèle qui classe les emails entrants de la messagerie de l'entreprise en spam ou non spam, à partir de l'expéditeur et du texte des messages. Les messages classés en spam sont déplacés dans un dossier et restent consultables."
+    }
+  }
+]
