@@ -1,9 +1,5 @@
-"""Configuration centrale du projet (lue dans .env, voir .env.example).
 
-Variables du dépôt d'origine conservées : LLM_PROVIDER, LLM_API_KEY, LLM_MODEL.
-Sans clé API, le projet tourne en mode "mock" (règles déterministes) : pratique
-pour les tests, la démo hors ligne et le développement.
-"""
+"""Configuration centrale du projet."""
 import os
 from pathlib import Path
 
@@ -18,27 +14,46 @@ DOSSIER_DOCUMENTS = RACINE / "documents"
 DOSSIER_TRACES = RACINE / "traces"
 DOSSIER_RAPPORTS = RACINE / "reports" / "output"
 FICHIER_REVUE = RACINE / "reports" / "file_revue.json"
-DOSSIER_CHROMA = RACINE / "chroma_db_local"          # base vectorielle (rag/build_local_vector_db.py)
-FICHIER_CACHE_CORPUS = RACINE / ".cache_corpus.json"  # cache d'extraction des PDF (repli BM25)
+DOSSIER_CHROMA = RACINE / "chroma_db_local"
+FICHIER_CACHE_CORPUS = RACINE / ".cache_corpus.json"
 
-# --- LLM -------------------------------------------------------------------
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq").strip().lower() or "groq"
-LLM_API_KEY = os.getenv("LLM_API_KEY") or os.getenv("GROQ_API_KEY", "")
-LLM_MODE = os.getenv("LLM_MODE", "groq" if LLM_API_KEY else "mock")
+# Clés API
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 
-# Routage de modèles (Chapitre 1, §4.3) : petit modèle pour l'extraction,
-# grand modèle (LLM_MODEL) pour le raisonnement juridique et la rédaction.
-MODELE_PETIT = os.getenv("MODELE_PETIT", "llama-3.1-8b-instant")
-MODELE_GRAND = os.getenv("LLM_MODEL") or os.getenv("MODELE_GRAND", "llama-3.3-70b-versatile")
+# Compatibilité avec l'ancienne variable LLM_API_KEY
+LLM_PROVIDER = os.getenv(
+    "LLM_PROVIDER",
+    "gemini" if GEMINI_API_KEY else "groq"
+).strip().lower()
 
-# --- RAG -------------------------------------------------------------------
-# "auto" : vectoriel (Chroma + FastEmbed) si chroma_db_local existe, sinon BM25 sur les PDF.
+if LLM_PROVIDER == "gemini":
+    LLM_API_KEY = GEMINI_API_KEY or os.getenv("LLM_API_KEY", "").strip()
+elif LLM_PROVIDER == "groq":
+    LLM_API_KEY = GROQ_API_KEY or os.getenv("LLM_API_KEY", "").strip()
+else:
+    LLM_API_KEY = os.getenv("LLM_API_KEY", "").strip()
+
+# Mode mock si aucune clé API n'est disponible
+LLM_MODE = os.getenv(
+    "LLM_MODE",
+    LLM_PROVIDER if LLM_API_KEY else "mock"
+).strip().lower()
+
+# Modèles
+if LLM_PROVIDER == "gemini":
+    MODELE_DEFAUT = "gemini-3.8-flash"
+else:
+    MODELE_DEFAUT = "llama-3.3-70b-versatile"
+
+MODELE_PETIT = os.getenv("MODELE_PETIT", MODELE_DEFAUT)
+MODELE_GRAND = (
+    os.getenv("LLM_MODEL")
+    or os.getenv("MODELE_GRAND")
+    or MODELE_DEFAUT
+)
+
 RAG_BACKEND = os.getenv("RAG_BACKEND", "auto").strip().lower()
 TOP_K_RAG = int(os.getenv("TOP_K_RAG", "4"))
-
-# --- Garde-fous (Chapitre 2 §1.2, Chapitre 3 §2.7) ----------------------------
 MAX_ITERATIONS_REFLEXION = int(os.getenv("MAX_ITERATIONS_REFLEXION", "2"))
 MAX_REESSAIS_JSON = int(os.getenv("MAX_REESSAIS_JSON", "2"))
-
-for d in (DOSSIER_TRACES, DOSSIER_RAPPORTS):
-    d.mkdir(parents=True, exist_ok=True)

@@ -16,3 +16,4 @@ flask
 reportlab
 # Tests
 pytest
+google-genai

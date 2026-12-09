@@ -13,3 +13,4 @@ traces/*.jsonl
 reports/output/*.pdf
 reports/file_revue.json
 .pytest_cache/
+chroma_db_structured/
