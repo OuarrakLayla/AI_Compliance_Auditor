@@ -1,36 +1,28 @@
+
 from langchain_community.embeddings.fastembed import FastEmbedEmbeddings
 from langchain_chroma import Chroma
 from pathlib import Path
 
-# Chemin absolu : fonctionne quel que soit le dossier de lancement
-CHROMA_DIR = str(Path(__file__).resolve().parent.parent / "chroma_db_local")
+# Chemin de la nouvelle base vectorielle structurée
+RACINE = Path(__file__).resolve().parent.parent
+CHROMA_DIR = str(RACINE / "chroma_db_structured")
 
+# Même collection et même modèle que lors de la construction
+COLLECTION_NAME = "regulatory_documents_structured"
 
-# Chargement du modèle local
 embeddings = FastEmbedEmbeddings(
     model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 )
 
-
-# Connexion à la base vectorielle
 db = Chroma(
-    collection_name="regulatory_documents_local",
+    collection_name=COLLECTION_NAME,
     embedding_function=embeddings,
     persist_directory=CHROMA_DIR
 )
 
 
 def search_regulations(question: str, k: int = 5):
-    """
-    Recherche les passages réglementaires pertinents.
-
-    Args:
-        question: Question posée par un agent.
-        k: Nombre de passages à récupérer.
-
-    Returns:
-        Liste des passages avec leurs sources et pages.
-    """
+    """Recherche des passages dans la base juridique structurée."""
 
     results = db.similarity_search(question, k=k)
 
@@ -40,6 +32,9 @@ def search_regulations(question: str, k: int = 5):
         passages.append({
             "content": doc.page_content,
             "source": doc.metadata.get("source", "Source inconnue"),
+            "article": doc.metadata.get("article", "Non identifié"),
+            "titre": doc.metadata.get("titre", "Sans titre"),
+            "document": doc.metadata.get("document", "Inconnu"),
             "page": doc.metadata.get("page", "Page inconnue")
         })
 

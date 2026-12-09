@@ -1,6 +1,7 @@
+
 {
   "nom": "Agent de vérification de conformité (auto-évaluation)",
   "organisation": "Master AI Systems Engineering - FS Ben M'Sik",
-  "pays_hebergement": "Application locale ; appels à l'API Groq hébergée aux États-Unis",
-  "description": "Système multi-agents (LangGraph) qui audite la conformité RGPD et AI Act d'autres systèmes d'IA. Un utilisateur (DPO ou juriste) saisit la description d'un système : elle peut contenir le nom de l'organisation, les noms et adresses email de contacts et des informations sur les données traitées. Quatre agents LLM (Groq, États-Unis) analysent la description : cartographie des flux, base légale, évaluation des risques, rédaction d'une AIPD. Les traces d'exécution (journal JSONL avec les entrées et sorties) sont conservées localement. Le rapport PDF est validé par un humain avant diffusion ; le système ne prend aucune décision automatiquement."
+  "pays_hebergement": "Application locale ; appels aux API Groq et Gemini. La localisation des traitements effectués par ces API reste à vérifier.",
+  "description": "Système multi-agents (LangGraph) qui audite la conformité RGPD et AI Act d'autres systèmes d'IA. Un utilisateur (DPO ou juriste) saisit la description d'un système : elle peut contenir le nom de l'organisation, les noms et adresses email de contacts et des informations sur les données traitées. Le système comprend quatre agents : le Cartographe-Flux utilise l'API Groq, le Vérificateur-Base-Légale utilise l'API Gemini, tandis que les fournisseurs utilisés par les deux autres agents restent à définir. Les agents analysent la description pour cartographier les flux, vérifier les bases légales, évaluer les risques et rédiger une AIPD. Les traces d'exécution (journal JSONL avec les entrées et sorties) sont conservées localement. Le rapport PDF est validé par un humain avant diffusion ; le système ne prend aucune décision automatiquement."
 }

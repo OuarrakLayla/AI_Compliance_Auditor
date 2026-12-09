@@ -490,19 +490,20 @@ class Cartographie(BaseModel):
         )
 
 
+
 # ============================================================
 # AGENT 2 : VÉRIFICATEUR-BASE-LÉGALE
 # ============================================================
 
 
-BaseLegale = Literal[
+BaseLegale = Optional[Literal[
     "consentement",
     "contrat",
     "obligation_legale",
     "interets_vitaux",
     "mission_interet_public",
     "interets_legitimes",
-]
+]]
 
 
 class AnalyseFinalite(BaseModel):
@@ -510,7 +511,9 @@ class AnalyseFinalite(BaseModel):
 
     finalite: str
 
-    base_legale: BaseLegale
+    # None signifie que les informations sont insuffisantes
+    # pour déterminer la base légale.
+    base_legale: BaseLegale = None
 
     justification: str
 
@@ -518,7 +521,9 @@ class AnalyseFinalite(BaseModel):
         default_factory=list
     )
 
-    conforme: bool
+    # None signifie que la conformité ne peut pas encore
+    # être déterminée avec les informations disponibles.
+    conforme: Optional[bool] = None
 
     points_attention: list[str] = Field(
         default_factory=list
