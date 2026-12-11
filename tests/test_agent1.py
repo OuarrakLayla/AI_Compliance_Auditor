@@ -77,3 +77,37 @@ def test_pipeline_avec_agent2_base_legale_inconnue(tmp_path, monkeypatch):
         monkeypatch.setattr(g.v2, "executer", lambda etat: {"base_legale": inconnue})
     etat = auditer(desc("Tri automatique des CV des candidats pour le recrutement."))
     assert etat.erreur is None
+
+
+def test_garde_fou_retire_remplissage_et_roles_non_etayes():
+    from schemas.audit import Acteur
+    carto = Cartographie(
+        finalites=["f"], destinataires=["OpenAI", INCONNU],
+        acteurs=[Acteur(nom="Candidats", role="personne_concernee"),
+                 Acteur(nom="OpenAI", role="sous_traitant"),
+                 Acteur(nom=INCONNU, role="responsable_traitement")])
+    res = c._garde_fous(carto, desc("Tri des CV via OpenAI.", org="Acme"))
+    assert res.destinataires == ["OpenAI"]
+    assert [a.nom for a in res.acteurs] == ["Candidats", "OpenAI"]
+    assert res.acteurs[1].role == "inconnu"          # sous-traitance non indiquée
+    assert res.acteurs[0].role == "personne_concernee"
+
+
+def test_garde_fou_conserve_un_role_explicite():
+    from schemas.audit import Acteur
+    carto = Cartographie(finalites=["f"], acteurs=[Acteur(nom="OpenAI", role="sous_traitant")])
+    res = c._garde_fous(carto, desc("OpenAI intervient comme sous-traitant pour le traitement des CV."))
+    assert res.acteurs[0].role == "sous_traitant"
+
+
+def test_decision_automatisee_niee_par_sans_ni():
+    r = c._mock(desc("Outil de résumé de textes publics, sans aucune donnée personnelle ni décision automatisée."))
+    assert r.decisions_automatisees is False
+    assert c._mock(desc("Tri automatique des CV des candidats pour le recrutement.")).decisions_automatisees is True
+
+
+def test_garde_fou_retire_les_acteurs_de_remplissage_avec_parentheses():
+    from schemas.audit import Acteur
+    carto = Cartographie(finalites=["f"], acteurs=[Acteur(nom="Entité recruteuse (Non précisée)"),
+                                                   Acteur(nom="Candidats", role="personne_concernee")])
+    assert [a.nom for a in c._garde_fous(carto, desc("Tri des CV pour le recrutement.")).acteurs] == ["Candidats"]

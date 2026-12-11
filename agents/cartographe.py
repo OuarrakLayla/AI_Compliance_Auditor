@@ -16,6 +16,7 @@ Il ne confirme jamais une information qui n'est pas suffisamment étayée.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import config
@@ -23,6 +24,7 @@ from agents import heuristiques as h
 from core.llm import appeler_json
 
 from schemas.audit import (
+    Acteur,
     Cartographie,
     DescriptionSysteme,
     DonneeTraitee,
@@ -338,12 +340,20 @@ def _detecter_decisions(
     ):
         return False
 
-    # 2. Vérifier les formulations positives.
-    if h.contient(
-        texte,
-        *MOTS_DECISION_AUTOMATIQUE,
-    ):
-        return True
+    # 2. Formulations positives, sauf si elles sont elles-mêmes niées
+    #    (« sans aucune donnée personnelle ni décision automatisée »).
+    t = h.norm(texte)
+    mention_niee = False
+
+    for mot in MOTS_DECISION_AUTOMATIQUE:
+        for m in re.finditer(h._motif(mot), t):
+            if h._mention_nie(t, m.start(), m.end()):
+                mention_niee = True
+            else:
+                return True
+
+    if mention_niee:
+        return False
 
     # 3. Une recommandation seule ne prouve pas une décision.
     return None
@@ -690,8 +700,18 @@ def _mock(
 # 10. GARDE-FOUS JURIDIQUES ET TECHNIQUES
 # ============================================================
 
+def _est_inconnu(valeur: str) -> bool:
+    """Vrai pour une valeur vide ou « Non précisée » (remplissage)."""
+
+    v = h.norm(valeur).strip(" .")
+
+    # « Non précisée », « Entité recruteuse (Non précisée) », « inconnu »… : remplissage.
+    return v in ("", "inconnu", "inconnue") or "non precis" in v or "(inconnu" in v
+
+
 def _garde_fous(
     cartographie: Cartographie,
+    description: DescriptionSysteme | None = None,
 ) -> Cartographie:
     """
     Vérifie certaines incohérences avant transmission
@@ -728,9 +748,41 @@ def _garde_fous(
 
         donnees_corrigees.append(donnee)
 
+    # Pas d'entrées de remplissage : « Non précisée » n'est ni un destinataire ni un acteur.
+    destinataires = [d for d in cartographie.destinataires if not _est_inconnu(d)]
+
+    texte = _texte_heuristiques(description) if description else ""
+    organisation = h.norm(description.organisation) if description else ""
+    acteurs = []
+
+    for acteur in cartographie.acteurs:
+
+        if _est_inconnu(acteur.nom):
+            continue
+
+        # Un rôle juridique non indiqué dans la description est une hypothèse :
+        # il repasse à « inconnu » (le LLM ne doit pas qualifier les rôles RGPD seul).
+        if description is not None:
+            if (
+                acteur.role == "sous_traitant"
+                and not h.contient(texte, "sous-traitant", "sous traitant", "prestataire")
+            ):
+                acteur = acteur.model_copy(update={"role": "inconnu"})
+
+            if (
+                acteur.role == "responsable_traitement"
+                and not h.contient(texte, "responsable du traitement", "responsable de traitement")
+                and h.norm(acteur.nom) not in organisation
+            ):
+                acteur = acteur.model_copy(update={"role": "inconnu"})
+
+        acteurs.append(acteur)
+
     cartographie = cartographie.model_copy(
         update={
             "donnees": donnees_corrigees,
+            "destinataires": destinataires,
+            "acteurs": acteurs,
         }
     )
 
@@ -802,7 +854,7 @@ def executer(
     # 11.3 Application des garde-fous
     # --------------------------------------------------------
 
-    cartographie = _garde_fous(cartographie)
+    cartographie = _garde_fous(cartographie, description)
 
     return {
         "cartographie": cartographie
