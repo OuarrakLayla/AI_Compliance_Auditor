@@ -5,6 +5,7 @@ Garde-fous dans ce module : un validateur nommé et un état complet sont exigé
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -17,7 +18,9 @@ from reportlab.lib.units import cm
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 import config
+from agents.critique import extraire_references
 from agents.evaluateur_risque import LIBELLES_G29
+from rag.search import articles_connus
 from schemas.audit import EtatAudit
 
 try:
@@ -32,6 +35,13 @@ except ImportError:   # repli si la constante n'existe pas (ou plus) dans l'Agen
 _REMPLACEMENTS = {"→": "->", "≥": ">=", "≤": "<=", "×": "x", "✓": "OK", "’": "'"}
 ROUGE, GRIS, VERT = colors.HexColor("#E53E3E"), colors.HexColor("#4A5568"), colors.HexColor("#38A169")
 _ORDRE_SOURCES = {"RGPD": 0, "AI Act": 1, "CNIL": 2}
+
+# Critères G29 que la cartographie peut laisser « inconnus » (None) : un 0 n'est alors pas un « Non »
+_CRITERE_VERS_CARTOGRAPHIE = {
+    "decision_automatique_effet_juridique": "decisions_automatisees",
+    "grande_echelle": "grande_echelle",
+    "personnes_vulnerables": "personnes_vulnerables",
+}
 
 
 def _p(texte: str, style) -> Paragraph:
@@ -51,14 +61,38 @@ def _tableau(lignes, largeurs, entete=GRIS):
     return t
 
 
+def libelle_transferts(c) -> str:
+    """« Oui » seulement si un transfert hors UE est établi ; « À vérifier » si un flux reste à vérifier."""
+    if c.a_transferts_hors_ue:
+        return "Oui"
+    a_verifier = bool(getattr(c, "transferts_a_verifier", False)) or any(
+        getattr(f, "statut_transfert", None) == "a_verifier" for f in c.flux)
+    return "À vérifier" if a_verifier else "Non"
+
+
+def libelle_critere(cle: str, valeur, c) -> str:
+    """« Non établi » quand la cartographie ne sait pas (None) : ce n'est pas la même chose que « Non »."""
+    if valeur:
+        return "Oui"
+    champ = _CRITERE_VERS_CARTOGRAPHIE.get(cle)
+    if champ is not None and getattr(c, champ, None) is None:
+        return "Non établi"
+    return "Non"
+
+
+def _sources_consultees(etat: EtatAudit) -> list:
+    toutes = list(etat.base_legale.sources if etat.base_legale else [])
+    if etat.evaluation:
+        toutes += list(etat.evaluation.sources_consultees)
+    return toutes
+
+
 def lignes_sources(etat: EtatAudit) -> list[str]:
     """Annexe B : sources de l'Agent 2 et de l'Agent 3, dédupliquées.
 
     Un même article d'un même document n'apparaît qu'une fois, avec ses pages regroupées.
     """
-    toutes = list(etat.base_legale.sources if etat.base_legale else [])
-    if etat.evaluation:
-        toutes += list(etat.evaluation.sources_consultees)
+    toutes = _sources_consultees(etat)
 
     groupes: dict[tuple, list[int]] = {}
     for s in toutes:
@@ -75,6 +109,38 @@ def lignes_sources(etat: EtatAudit) -> list[str]:
         if document:
             ref = f" ({document}" + (f", p. {', '.join(map(str, pages))}" if pages else "") + ")"
         lignes.append(f"• {source} — {article} : {titre}{ref}")
+    return lignes
+
+
+def lignes_articles_cites(etat: EtatAudit) -> list[str]:
+    """Annexe B bis : chaque article cité dans le rapport, avec son niveau de preuve.
+
+    - « extrait consulté » : le système a lu cet article (RAG) pendant l'audit ;
+    - « numéro vérifié seulement » : l'article existe dans le corpus mais son texte n'a pas été lu.
+    """
+    aipd = etat.aipd
+    texte = "\n".join([aipd.titre, aipd.risques_residuels or ""]
+                      + [s.contenu for s in aipd.sections] + list(aipd.articles_cites))
+    refs = set(extraire_references(texte))
+    for numero, source in re.findall(r"(\d+)\s*(RGPD|AI Act)", "\n".join(aipd.articles_cites), re.I):
+        refs.add(("RGPD" if source.upper() == "RGPD" else "AI Act", numero))
+
+    consultes = set()
+    for s in _sources_consultees(etat):
+        m = re.match(r"\s*art\w*\.?\s*(\d+)", s.article or "", re.I)
+        if m and s.source in ("RGPD", "AI Act"):
+            consultes.add((s.source, m.group(1)))
+
+    connus = articles_connus()
+    lignes = []
+    for source, numero in sorted(refs, key=lambda r: (_ORDRE_SOURCES.get(r[0], 9), int(r[1]))):
+        if (source, numero) not in connus:
+            etat_preuve = "ARTICLE NON RECONNU dans le corpus"
+        elif (source, numero) in consultes:
+            etat_preuve = "extrait consulté par le système"
+        else:
+            etat_preuve = "numéro vérifié dans le corpus seulement (texte non consulté)"
+        lignes.append(f"• art. {numero} {source} — {etat_preuve}")
     return lignes
 
 
@@ -113,7 +179,7 @@ def generer_pdf(etat: EtatAudit, validateur: str, commentaire: str = "") -> Path
                  ["Critères retenus", ", ".join(retenus) if retenus else "Aucun"],
                  ["AIPD requise (règle de décision du projet)", "Oui" if ev.aipd_obligatoire else "Non (recommandée)"],
                  ["Niveau de risque global (initial)", ev.niveau_risque_global],
-                 ["Transferts hors UE", "Oui" if c.a_transferts_hors_ue else "Non"],
+                 ["Transferts hors UE", libelle_transferts(c)],
                  ["Données sensibles (art. 9)", "Oui" if c.a_donnees_sensibles else "Non"]]
     lignes_synthese = [["Indicateur", "Résultat"]] + [[_p(a, corps), _p(b, corps)] for a, b in synthese]
     h.append(_tableau(lignes_synthese, [8 * cm, 9 * cm]))
@@ -132,7 +198,7 @@ def generer_pdf(etat: EtatAudit, validateur: str, commentaire: str = "") -> Path
     # Critères G29 et corrections du code
     h.append(_p("Critères du G29 (WP248)", h2))
     h.append(_tableau([["Critère", "Rempli"]] +
-                      [[_p(LIBELLES_G29[k], petit), "Oui" if v else "Non"] for k, v in criteres.items()],
+                      [[_p(LIBELLES_G29[k], petit), libelle_critere(k, v, c)] for k, v in criteres.items()],
                       [12 * cm, 5 * cm]))
     if ev.corrections_code:
         h.append(_p("Corrections appliquées par le code à la proposition du LLM", h2))
@@ -160,6 +226,13 @@ def generer_pdf(etat: EtatAudit, validateur: str, commentaire: str = "") -> Path
     if sources:
         h.append(_p("Annexe B — Sources réglementaires consultées (RAG)", h2))
         for ligne in sources:
+            h.append(_p(ligne, petit))
+    articles = lignes_articles_cites(etat)
+    if articles:
+        h.append(_p("Annexe B bis — Articles cités dans le rapport", h2))
+        h.append(_p("Le code vérifie l'existence de chaque article dans le corpus réglementaire. "
+                    "La pertinence de l'article pour la phrase qui le cite relève de la revue humaine.", petit))
+        for ligne in articles:
             h.append(_p(ligne, petit))
     h.append(_p("Annexe C — Boucle de réflexion (critique déterministe)", h2))
     for i, cr in enumerate(etat.critiques, 1):

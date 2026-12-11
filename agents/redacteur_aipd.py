@@ -60,7 +60,8 @@ Règles strictes :
   des personnes, la sous-traitance et, s'il y a des transferts hors UE, leur encadrement (décision
   d'adéquation puis garanties appropriées, si ces articles sont autorisés). Si le système classe ou évalue
   des personnes, décris la supervision humaine de la cartographie mais NE CONCLUS PAS sur l'art. 22 :
-  une note de confirmation est ajoutée automatiquement.
+  une note (constat ou point à confirmer) est ajoutée automatiquement.
+- Si la supervision humaine est « non », ne dis jamais que le contrôle humain est assuré.
 - Cite la sécurité du traitement pour les mesures techniques si l'article est autorisé.
 - Section 5 : reprends sous forme d'actions chaque point de la liste « Points à traiter » fournie,
   ainsi que les mesures de l'évaluation.
@@ -73,6 +74,7 @@ Règles strictes :
 - articles_cites : la liste des articles cités, au format « art. N RGPD » ou « art. N AI Act »."""
 
 MARQUEUR_ART22 = "\nPoint à confirmer (art. 22 RGPD)"
+MARQUEUR_ART22_CONSTAT = "\nConstat (art. 22 RGPD)"
 MARQUEUR_STATUT = "\nStatut du dossier :"
 
 
@@ -92,11 +94,28 @@ def art22_a_confirmer(etat: EtatAudit) -> bool:
     return ev.proposition.criteres_g29.evaluation_notation == 1 or c.decisions_automatisees is True
 
 
+def decision_exclusivement_automatisee(etat: EtatAudit) -> bool:
+    """La description DIT qu'il n'y a pas d'intervention humaine et que le système décide :
+    ce n'est plus un point à confirmer, c'est un constat."""
+    c = etat.cartographie
+    return c.decisions_automatisees is True and c.supervision_humaine.presente == "non"
+
+
 def note_art22(etat: EtatAudit) -> str:
-    sup = etat.cartographie.supervision_humaine
+    c = etat.cartographie
+    sup = c.supervision_humaine
     decrite = ""
     if sup.description and sup.description != INCONNU:
         decrite = f" Supervision décrite : {sup.description.rstrip('.')}."
+    if decision_exclusivement_automatisee(etat):
+        return ("Constat (art. 22 RGPD) : la description indique des décisions prises sans intervention humaine. "
+                "Ces décisions sont exclusivement automatisées ; elles entrent dans le champ de l'art. 22 RGPD "
+                "si elles produisent des effets juridiques ou affectent la personne de manière significative "
+                "(le considérant 71 cite le refus automatique d'une demande de crédit en ligne)." + decrite +
+                " Si une exception de l'art. 22 s'applique, par exemple la nécessité du traitement pour conclure "
+                "un contrat, le responsable du traitement doit prévoir au minimum le droit d'obtenir une "
+                "intervention humaine, d'exprimer son point de vue et de contester la décision. "
+                "L'applicabilité de l'exception relève du DPO.")
     return ("Point à confirmer (art. 22 RGPD) : la supervision humaine décrite ne précise pas si elle couvre aussi "
             "les personnes écartées ou moins bien classées par le système." + decrite +
             " Si elle ne les couvre pas, le caractère exclusivement automatisé de ces décisions doit être "
@@ -106,7 +125,7 @@ def note_art22(etat: EtatAudit) -> str:
 def points_a_traiter(etat: EtatAudit) -> list[str]:
     """Points qui empêchent de déclarer le dossier prêt pour validation (calculés par le code)."""
     pts: list[str] = []
-    b, c = etat.base_legale, etat.cartographie
+    b, c, ev = etat.base_legale, etat.cartographie, etat.evaluation
     if b:
         sans_base = [a.finalite for a in b.analyses if a.base_legale is None]
         if sans_base:
@@ -116,8 +135,13 @@ def points_a_traiter(etat: EtatAudit) -> list[str]:
             pts.append("finalité(s) jugée(s) non conforme(s) : " + " ; ".join(non_conformes))
         if c.a_transferts_hors_ue and b.transferts_encadres is not True:
             pts.append("encadrement du transfert hors UE à documenter (art. 44 à 46 RGPD)")
-    if art22_a_confirmer(etat):
+    if decision_exclusivement_automatisee(etat):
+        pts.append("décisions exclusivement automatisées : garanties de l'art. 22 RGPD à mettre en place "
+                   "(intervention humaine, expression du point de vue, contestation)")
+    elif art22_a_confirmer(etat):
         pts.append("couverture de la supervision humaine à confirmer (art. 22 RGPD)")
+    if ev.niveau_ai_act == "haut_risque" and c.supervision_humaine.presente == "non":
+        pts.append("absence de contrôle humain décrite : écart avec l'art. 14 AI Act (système à haut risque)")
     if c.informations_manquantes:
         pts.append("informations manquantes : " + " ; ".join(c.informations_manquantes))
     return pts
@@ -175,7 +199,9 @@ def finaliser(aipd: AIPD, etat: EtatAudit) -> AIPD:
 
     s2 = _section(aipd, 2)
     if s2 is not None and art22_a_confirmer(etat):
-        base = s2.contenu.split(MARQUEUR_ART22)[0]
+        base = s2.contenu
+        for marqueur in (MARQUEUR_ART22, MARQUEUR_ART22_CONSTAT):
+            base = base.split(marqueur)[0]
         base = _sans_phrases(base, (r"exclusivement automatis", r"[ée]carte le caract[èe]re"))
         s2.contenu = (base + "\n" + note_art22(etat)).strip()
 
