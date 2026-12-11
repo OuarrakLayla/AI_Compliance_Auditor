@@ -36,7 +36,7 @@ def _brouillon_mock(etat: EtatAudit, imparfait: bool) -> AIPD:
     e, c, b, ev = etat.entree, etat.cartographie, etat.base_legale, etat.evaluation
     donnees = ", ".join(f"{d.nom} ({d.categorie})" for d in c.donnees)
     flux = "; ".join(f"{f.origine} -> {f.destination}{' (hors UE)' if f.hors_ue and 'hors UE' not in f.destination else ''}" for f in c.flux)
-    bases = "; ".join(f"« {a.finalite} » : {a.base_legale.replace('_', ' ')} ({', '.join(a.articles)})" for a in b.analyses)
+    bases = "; ".join(f"« {a.finalite} » : {(a.base_legale or 'non déterminée').replace('_', ' ')} ({', '.join(a.articles)})" for a in b.analyses)
     pts = sorted({p for a in b.analyses for p in a.points_attention})
     risques = "\n".join(
         f"- {LIBELLES_RISQUE[r.type]} : gravité {r.gravite}/4, vraisemblance {r.vraisemblance}/4, "

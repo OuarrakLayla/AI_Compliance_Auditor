@@ -1,4 +1,3 @@
-
 """
 Agent 1 — Cartographe-Flux.
 
@@ -28,7 +27,9 @@ from schemas.audit import (
     DescriptionSysteme,
     DonneeTraitee,
     EtatAudit,
+    Flux,
     SupervisionHumaine,
+    ComposantIA,
     INCONNU,
 )
 
@@ -75,13 +76,34 @@ RÈGLES DE FIABILITÉ
   une personne de manière unique.
 - La présence d'un fournisseur étranger ne prouve pas
   automatiquement un transfert de données hors UE.
+- Un flux interne entre deux composants ne constitue pas
+  automatiquement un transfert international.
 - Un transfert hors UE doit être décrit avec prudence.
 - Une personne candidate à un emploi n'est pas
   automatiquement une personne vulnérable.
+- Une recommandation ne constitue pas automatiquement
+  une décision automatisée.
 - Ne considère pas une décision comme automatisée sans
   indication suffisante dans la description.
 - Ne considère pas la supervision humaine comme présente
   si elle n'est pas explicitement décrite.
+- Le fait qu'un humain puisse consulter un résultat ne prouve
+  pas nécessairement qu'il exerce une supervision effective.
+- Ne déduis pas l'existence d'un stockage si celui-ci n'est
+  pas décrit.
+
+RÈGLES DE REMPLISSAGE
+- finalites : si aucune finalité n'est décrite, retourne exactement ["Non précisée"].
+- Pour chaque donnée, statut_identification vaut "confirmee" seulement si la donnée
+  est explicitement citée dans la description (et justification cite l'élément source),
+  sinon "a_confirmer".
+- Pour chaque flux : hors_ue vaut true seulement si un pays ou une région hors UE est
+  explicitement indiqué, false si la destination dans l'UE est explicite, null si inconnue.
+  statut_transfert vaut "confirme" si le flux est établi, "a_verifier" si son existence ou
+  sa localisation doit être vérifiée, "non_identifie" sinon.
+- decisions_automatisees, grande_echelle, personnes_vulnerables : true si établi,
+  false si l'absence est explicite, null si inconnu. Ne jamais déduire false d'une absence.
+- Pour une information textuelle inconnue, écris exactement "Non précisée".
 
 INFORMATIONS MANQUANTES
 
@@ -102,29 +124,63 @@ N'ajoute aucun commentaire en dehors du JSON.
 
 MOTS_VULNERABLES = (
     "enfant",
+    "enfants",
     "mineur",
+    "mineurs",
+    "personne agee",
     "personnes agees",
+    "personne dependante",
     "personnes dependantes",
+    "personne handicapee",
     "personnes handicapees",
 )
 
 MOTS_DECISION_AUTOMATIQUE = (
     "decision automatique",
+    "decisions automatiques",
     "decision automatisee",
-    "sans intervention humaine",
+    "decisions automatisees",
     "rejet automatique",
+    "rejets automatiques",
     "acceptation automatique",
-    "classement automatique",
+    "acceptations automatiques",
+    "blocage automatique",
+    "blocage automatise",
     "selection automatique",
+    "selection automatisee",
+    "classement automatique",
     "evaluation automatique",
+    "refus automatique",
+    "tri automatique",
+    "decide automatiquement",
+    "decident automatiquement",
+    "approuve automatiquement",
+    "rejette automatiquement",
 )
 
+# Formulations positives de supervision humaine.
 MOTS_SUPERVISION_HUMAINE = (
     "supervision humaine",
     "controle humain",
     "validation humaine",
     "intervention humaine",
     "validation par un humain",
+    "verification humaine",
+    "examen humain",
+    "revue humaine",
+
+    # Actions humaines concrètes.
+    "les medecins valident",
+    "le medecin valide",
+    "un medecin valide",
+    "les medecins verifient",
+    "le medecin verifie",
+    "un operateur humain verifie",
+    "un humain verifie",
+    "un humain examine",
+    "un operateur valide",
+    "un responsable valide",
+    "un agent humain controle",
 )
 
 INFORMATIONS_A_VERIFIER = (
@@ -152,6 +208,7 @@ def _ajouter_information(
     information: str,
 ) -> None:
     """Ajoute une information manquante sans doublon."""
+
     if information not in liste:
         liste.append(information)
 
@@ -160,6 +217,7 @@ def _texte_description(
     description: DescriptionSysteme,
 ) -> str:
     """Construit le texte complet utilisé pour l'analyse."""
+
     elements = [
         description.nom,
         description.organisation,
@@ -174,6 +232,22 @@ def _texte_description(
     )
 
 
+def _texte_heuristiques(
+    description: DescriptionSysteme,
+) -> str:
+    """Texte utilisé par les mots-clés : le nom et l'organisation sont exclus
+    (« Groq Labs » ou une société marocaine ne prouvent ni fournisseur ni transfert)."""
+
+    return "\n".join(
+        str(e) for e in (description.pays_hebergement, description.description)
+        if e is not None
+    )
+
+
+# ============================================================
+# 4. DÉTECTION DE LA SUPERVISION HUMAINE
+# ============================================================
+
 def _detecter_supervision(
     texte: str,
 ) -> SupervisionHumaine:
@@ -183,57 +257,101 @@ def _detecter_supervision(
     La détection reste indicative :
     une mention dans le texte ne suffit pas à prouver
     l'existence d'un dispositif opérationnel.
+
+    Le résultat inconnu est conservé lorsqu'aucune
+    information suffisamment explicite n'est présente.
     """
 
+    # 1. Vérifier les formulations négatives en premier.
     if h.contient(
         texte,
         "sans supervision humaine",
+        "pas de supervision humaine",
+        "aucune supervision humaine",
+        "aucun dispositif de supervision humaine",
         "sans controle humain",
-        "aucune intervention humaine",
+        "pas de controle humain",
         "aucun controle humain",
+        "aucune intervention humaine",
+        "sans intervention humaine",
+        "pas d'intervention humaine",
     ):
         return SupervisionHumaine(
             presente="non",
             description=(
-                "La description indique une absence "
-                "de supervision humaine."
+                "La description indique explicitement "
+                "une absence de supervision ou de contrôle humain."
             ),
         )
 
-    if h.contient(texte, *MOTS_SUPERVISION_HUMAINE):
+    # 2. Vérifier les formulations positives.
+    if h.contient(
+        texte,
+        *MOTS_SUPERVISION_HUMAINE,
+    ):
         return SupervisionHumaine(
             presente="oui",
             description=(
-                "Une supervision humaine est mentionnée. "
-                "Ses modalités exactes restent à vérifier."
+                "Une supervision ou une intervention humaine "
+                "est mentionnée. Ses modalités opérationnelles "
+                "restent à vérifier."
             ),
         )
 
+    # 3. Aucune information explicite.
     return SupervisionHumaine(
         presente="inconnu",
         description=INCONNU,
     )
 
 
+# ============================================================
+# 5. DÉTECTION DES DÉCISIONS AUTOMATISÉES
+# ============================================================
+
 def _detecter_decisions(
     texte: str,
 ) -> bool | None:
-    """Détecte prudemment les décisions automatisées."""
+    """
+    Détecte prudemment les décisions automatisées.
 
+    True  : une décision automatisée est explicitement mentionnée.
+    False : son absence est explicitement mentionnée.
+    None  : les informations sont insuffisantes.
+
+    Une simple recommandation ne suffit pas à conclure
+    à l'existence d'une décision automatisée.
+    """
+
+    # 1. Vérifier les formulations négatives.
     if h.contient(
         texte,
         "aucune decision automatisee",
-        "pas de decision automatisee",
         "aucune decision automatique",
+        "pas de decision automatisee",
         "pas de decision automatique",
+        "ne prend aucune decision automatisee",
+        "ne prend aucune decision automatique",
+        "aucune decision n'est automatisee",
+        "aucune decision n'est prise automatiquement",
+        "pas de decision prise automatiquement",
     ):
         return False
 
-    if h.contient(texte, *MOTS_DECISION_AUTOMATIQUE):
+    # 2. Vérifier les formulations positives.
+    if h.contient(
+        texte,
+        *MOTS_DECISION_AUTOMATIQUE,
+    ):
         return True
 
+    # 3. Une recommandation seule ne prouve pas une décision.
     return None
 
+
+# ============================================================
+# 6. DÉTECTION DES PERSONNES VULNÉRABLES
+# ============================================================
 
 def _detecter_personnes_vulnerables(
     texte: str,
@@ -242,57 +360,112 @@ def _detecter_personnes_vulnerables(
     Détecte des indices de présence de personnes vulnérables.
 
     Cette détection ne constitue pas une qualification juridique.
+
+    True  : présence explicitement mentionnée.
+    False : absence explicitement mentionnée.
+    None  : aucune information suffisante.
     """
 
+    # 1. Vérifier les formulations négatives.
     if h.contient(
         texte,
         "aucun enfant",
+        "aucune enfant",
         "aucun mineur",
+        "aucune personne agee",
+        "aucune personne dependante",
+        "aucune personne handicapee",
         "ne concerne pas les enfants",
         "ne concerne pas les mineurs",
+        "ne concerne pas les personnes agees",
+        "ne concerne pas les personnes handicapees",
+        "exclut les enfants",
+        "exclut les mineurs",
     ):
         return False
 
-    if h.contient(texte, *MOTS_VULNERABLES):
+    # 2. Vérifier les mentions positives.
+    if h.contient(
+        texte,
+        *MOTS_VULNERABLES,
+    ):
         return True
 
+    # 3. Ne pas déduire l'absence de vulnérabilité.
     return None
 
+
+# ============================================================
+# 7. DÉTECTION DE LA GRANDE ÉCHELLE
+# ============================================================
 
 def _detecter_grande_echelle(
     texte: str,
 ) -> bool | None:
-    """Repère les mentions explicites de grande échelle."""
+    """
+    Repère les mentions explicites de grande ou petite échelle.
 
+    True  : grande échelle explicitement mentionnée.
+    False : petite échelle explicitement mentionnée.
+    None  : échelle inconnue.
+
+    Les formulations négatives sont examinées en premier
+    pour éviter les faux positifs.
+    """
+
+    # 1. Vérifier les formulations négatives et la petite échelle.
+    if h.contient(
+        texte,
+        "pas de traitement a grande echelle",
+        "aucun traitement a grande echelle",
+        "ne constitue pas un traitement a grande echelle",
+        "pas de grande echelle",
+        "traitement a petite echelle",
+        "petite echelle",
+        "nombre limite d'utilisateurs",
+        "nombre restreint d'utilisateurs",
+    ):
+        return False
+
+    # 2. Vérifier les formulations positives.
     if h.contient(
         texte,
         "traitement a grande echelle",
         "grande echelle",
         "millions d'utilisateurs",
+        "millions d utilisateurs",
         "milliers d'utilisateurs",
+        "milliers d utilisateurs",
         "tres grand nombre de personnes",
+        "grand nombre de personnes",
     ):
         return True
 
-    if h.contient(
-        texte,
-        "traitement a petite echelle",
-        "petite echelle",
-        "nombre limite d'utilisateurs",
-    ):
-        return False
-
+    # 3. Aucune indication suffisante.
     return None
 
+
+# ============================================================
+# 8. DÉTECTION DES FOURNISSEURS ET DES PAYS
+# ============================================================
 
 def _detecter_fournisseurs(
     texte: str,
 ) -> list[str]:
-    """Repère les fournisseurs étrangers mentionnés."""
+    """
+    Repère les fournisseurs étrangers mentionnés.
+
+    Leur présence ne prouve pas qu'un transfert de données
+    hors UE est effectivement réalisé.
+    """
 
     try:
         fournisseurs = h.fournisseurs_hors_ue(texte)
-        return list(dict.fromkeys(fournisseurs))
+
+        return list(
+            dict.fromkeys(fournisseurs)
+        )
+
     except (AttributeError, TypeError):
         return []
 
@@ -300,17 +473,25 @@ def _detecter_fournisseurs(
 def _detecter_pays(
     texte: str,
 ) -> list[str]:
-    """Repère les pays hors UE mentionnés."""
+    """
+    Repère les pays hors UE mentionnés.
+
+    La mention d'un pays ne prouve pas un transfert effectif.
+    """
 
     try:
         pays = h.pays_hors_ue(texte)
-        return list(dict.fromkeys(pays))
+
+        return list(
+            dict.fromkeys(pays)
+        )
+
     except (AttributeError, TypeError):
         return []
 
 
 # ============================================================
-# 4. MODE MOCK
+# 9. MODE MOCK
 # ============================================================
 
 def _mock(
@@ -323,12 +504,14 @@ def _mock(
     Il ne remplace pas l'analyse complète par le modèle.
     """
 
-    texte = _texte_description(description)
+    texte = _texte_heuristiques(description)
 
-    informations_manquantes = list(INFORMATIONS_A_VERIFIER)
+    informations_manquantes = list(
+        INFORMATIONS_A_VERIFIER
+    )
 
     # --------------------------------------------------------
-    # 4.1 Détection indicative des catégories de données
+    # 9.1 Détection indicative des catégories de données
     # --------------------------------------------------------
 
     categories = h.categories_detectees(
@@ -339,9 +522,12 @@ def _mock(
     donnees: list[DonneeTraitee] = []
 
     for categorie in categories:
+
         donnees.append(
             DonneeTraitee(
-                nom=f"Donnée potentielle de catégorie {categorie}",
+                nom=(
+                    f"Donnée potentielle de catégorie {categorie}"
+                ),
                 categorie=categorie,
                 personnes_concernees=INCONNU,
                 source=INCONNU,
@@ -356,22 +542,20 @@ def _mock(
         )
 
     # --------------------------------------------------------
-    # 4.2 Statut des données personnelles
+    # 9.2 Statut des données personnelles
     # --------------------------------------------------------
 
-    if donnees:
-        statut_donnees = "a_confirmer"
-    else:
-        statut_donnees = "a_confirmer"
+    statut_donnees = "a_confirmer"
 
     # --------------------------------------------------------
-    # 4.3 Détection des fournisseurs et pays
+    # 9.3 Détection des fournisseurs et des pays
     # --------------------------------------------------------
 
     fournisseurs = _detecter_fournisseurs(texte)
     pays_detectes = _detecter_pays(texte)
 
     if fournisseurs:
+
         _ajouter_information(
             informations_manquantes,
             (
@@ -391,6 +575,7 @@ def _mock(
         )
 
     if pays_detectes:
+
         _ajouter_information(
             informations_manquantes,
             (
@@ -400,50 +585,101 @@ def _mock(
             ),
         )
 
+    # Flux structurés : un fournisseur seul = flux à vérifier (hors_ue inconnu) ;
+    # un hébergement hors UE DÉCLARÉ dans la fiche = flux confirmé.
+    categories_flux = list(categories)
+    flux: list[Flux] = []
+
+    for fournisseur in fournisseurs:
+        flux.append(
+            Flux(
+                origine=description.nom,
+                destination=fournisseur,
+                donnees=categories_flux,
+                hors_ue=None,
+                destination_pays=INCONNU,
+                statut_transfert="a_verifier",
+                description=(
+                    "Fournisseur d'IA mentionné : existence du flux "
+                    "et localisation à vérifier (mock)."
+                ),
+            )
+        )
+
+    pays_declares = h.pays_hors_ue(description.pays_hebergement or "")
+
+    if pays_declares:
+        flux.append(
+            Flux(
+                origine=INCONNU,
+                destination=description.nom,
+                donnees=categories_flux,
+                hors_ue=True,
+                destination_pays=pays_declares[0],
+                statut_transfert="confirme",
+                description="Hébergement hors UE déclaré dans la fiche d'entrée (mock).",
+            )
+        )
+
+    composants_detail = [ComposantIA(nom=f, fournisseur=f) for f in fournisseurs]
+
     # --------------------------------------------------------
-    # 4.4 Supervision humaine
+    # 9.4 Supervision humaine
     # --------------------------------------------------------
 
     supervision = _detecter_supervision(texte)
 
     # --------------------------------------------------------
-    # 4.5 Décisions automatisées
+    # 9.5 Décisions automatisées
     # --------------------------------------------------------
 
     decisions = _detecter_decisions(texte)
 
     # --------------------------------------------------------
-    # 4.6 Personnes vulnérables
+    # 9.6 Personnes vulnérables
     # --------------------------------------------------------
 
-    personnes_vulnerables = _detecter_personnes_vulnerables(
-        texte
+    personnes_vulnerables = (
+        _detecter_personnes_vulnerables(texte)
     )
 
     # --------------------------------------------------------
-    # 4.7 Traitement à grande échelle
+    # 9.7 Traitement à grande échelle
     # --------------------------------------------------------
 
     grande_echelle = _detecter_grande_echelle(texte)
 
+    # Retire des informations manquantes ce que les mots-clés ont déjà établi.
+    if decisions is not None:
+        informations_manquantes.remove("Existence de décisions automatisées")
+    if grande_echelle is not None:
+        informations_manquantes.remove("Échelle réelle du traitement")
+    if personnes_vulnerables is not None:
+        informations_manquantes.remove("Présence éventuelle de personnes vulnérables")
+    if supervision.presente != "inconnu":
+        informations_manquantes.remove("Modalités de supervision humaine")
+    if fournisseurs:
+        informations_manquantes.remove(
+            "Composants et modèles d'intelligence artificielle effectivement utilisés")
+
     # --------------------------------------------------------
-    # 4.8 Construction de la cartographie
+    # 9.8 Construction de la cartographie
     # --------------------------------------------------------
 
     return Cartographie(
         finalites=[INCONNU],
         donnees=donnees,
         statut_donnees_personnelles=statut_donnees,
-        flux=[],
+        flux=flux,
         destinataires=[],
-        composants_ia=[],
+        composants_ia=list(fournisseurs),
         decisions_automatisees=decisions,
         grande_echelle=grande_echelle,
         personnes_vulnerables=personnes_vulnerables,
         acteurs=[],
         stockage=[],
         traitements=[],
-        composants_ia_detail=[],
+        composants_ia_detail=composants_detail,
         sorties=[],
         supervision_humaine=supervision,
         informations_manquantes=informations_manquantes,
@@ -451,7 +687,7 @@ def _mock(
 
 
 # ============================================================
-# 5. GARDE-FOUS JURIDIQUES ET TECHNIQUES
+# 10. GARDE-FOUS JURIDIQUES ET TECHNIQUES
 # ============================================================
 
 def _garde_fous(
@@ -461,20 +697,17 @@ def _garde_fous(
     Vérifie certaines incohérences avant transmission
     aux autres agents.
 
-    Attention :
-    cette fonction ne remplace pas une vérification juridique.
+    Cette fonction ne remplace pas une vérification juridique.
     """
 
     donnees_corrigees = []
 
     for donnee in cartographie.donnees:
 
-        # Une donnée sensible doit être justifiée
-        # avant d'être considérée comme confirmée.
         if (
             donnee.sensible
             and donnee.statut_identification == "confirmee"
-            and not donnee.justification.strip()
+            and donnee.justification.strip() in ("", INCONNU)
         ):
             donnee = donnee.model_copy(
                 update={
@@ -482,12 +715,10 @@ def _garde_fous(
                 }
             )
 
-        # Les données relatives aux infractions pénales
-        # nécessitent une attention particulière.
         if (
             donnee.donnee_penale
             and donnee.statut_identification == "confirmee"
-            and not donnee.justification.strip()
+            and donnee.justification.strip() in ("", INCONNU)
         ):
             donnee = donnee.model_copy(
                 update={
@@ -503,21 +734,26 @@ def _garde_fous(
         }
     )
 
-    # Revalidation du modèle Pydantic.
     return Cartographie.model_validate(
         cartographie.model_dump()
     )
 
 
 # ============================================================
-# 6. EXÉCUTION DE L'AGENT
+# 11. EXÉCUTION DE L'AGENT
 # ============================================================
 
-
-
-def executer(etat: EtatAudit) -> dict[str, Any]:
+def executer(
+    etat: EtatAudit,
+) -> dict[str, Any]:
     """
     Exécute l'Agent 1 — Cartographe-Flux.
+
+    Entrée :
+        EtatAudit contenant la description du système.
+
+    Sortie :
+        Dictionnaire contenant la cartographie.
     """
 
     description = etat.entree
@@ -529,12 +765,24 @@ def executer(etat: EtatAudit) -> dict[str, Any]:
 
     texte = _texte_description(description)
 
-    mode_mock = getattr(config, "LLM_MODE", "mock") == "mock"
+    mode_mock = (
+        getattr(config, "LLM_MODE", "mock") == "mock"
+    )
+
+    # --------------------------------------------------------
+    # 11.1 Exécution en mode mock
+    # --------------------------------------------------------
 
     if mode_mock:
+
         cartographie = _mock(description)
 
+    # --------------------------------------------------------
+    # 11.2 Exécution avec le modèle Gemini configuré
+    # --------------------------------------------------------
+
     else:
+
         cartographie = appeler_json(
             systeme=SYSTEM_PROMPT,
             utilisateur=(
@@ -549,6 +797,10 @@ def executer(etat: EtatAudit) -> dict[str, Any]:
             id_execution=etat.id_execution,
             temperature=0.0,
         )
+
+    # --------------------------------------------------------
+    # 11.3 Application des garde-fous
+    # --------------------------------------------------------
 
     cartographie = _garde_fous(cartographie)
 

@@ -1,3 +1,4 @@
+
 """Contrats de données Pydantic v2 entre les agents.
 
 Chaque agent produit un objet typé et validé.
@@ -295,15 +296,18 @@ class SupervisionHumaine(BaseModel):
 class Flux(BaseModel):
     """Représente un flux de données entre deux composants.
 
-    Le statut du transfert et sa localisation géographique
+    Le statut du flux et sa localisation géographique
     sont deux informations indépendantes.
 
     Exemple :
     - statut_transfert = confirme
     - hors_ue = None
 
-    Cela signifie que le flux existe, mais que sa destination
+    Cela signifie que le flux est identifié, mais que sa destination
     géographique reste inconnue.
+
+    La localisation géographique ne permet pas, à elle seule,
+    de confirmer l'existence ou le statut d'un transfert.
     """
 
     origine: str = Field(
@@ -342,8 +346,8 @@ class Flux(BaseModel):
     ] = Field(
         default="non_identifie",
         description=(
-            "Indique si le flux est confirmé, à vérifier "
-            "ou non identifié."
+            "Indique si le flux ou transfert est confirmé, "
+            "à vérifier ou non identifié."
         )
     )
 
@@ -351,11 +355,11 @@ class Flux(BaseModel):
 
     @model_validator(mode="after")
     def _coherence_transfert(self):
-        """Si la localisation est connue, le flux n'est pas « non identifié »."""
+        """La localisation et le statut du transfert sont indépendants.
 
-        if self.hors_ue is not None and self.statut_transfert == "non_identifie":
-            self.statut_transfert = "confirme"
-
+        Ne modifie pas automatiquement le statut en fonction
+        de la localisation géographique.
+        """
         return self
 
 
@@ -447,10 +451,11 @@ class Cartographie(BaseModel):
 
     @model_validator(mode="after")
     def verifier_coherence_donnees(self):
-        """Le code corrige l'incohérence au lieu de faire échouer l'agent."""
+        """Vérifie la cohérence du statut des données personnelles."""
 
         if not self.donnees:
-            # Aucune donnée : le statut « identifiees » est impossible.
+            # Aucune donnée recensée ne permet pas de conclure
+            # que des données personnelles ont été identifiées.
             if self.statut_donnees_personnelles == "identifiees":
                 self.statut_donnees_personnelles = "a_confirmer"
             return self
@@ -476,9 +481,12 @@ class Cartographie(BaseModel):
 
     @property
     def a_transferts_hors_ue(self) -> bool:
-        """Indique si au moins un transfert hors UE est confirmé."""
+        """Indique si un transfert hors UE est explicitement confirmé."""
 
-        return any(f.hors_ue is True for f in self.flux)
+        return any(
+            f.hors_ue is True and f.statut_transfert == "confirme"
+            for f in self.flux
+        )
 
     @property
     def transferts_a_verifier(self) -> bool:
@@ -488,7 +496,6 @@ class Cartographie(BaseModel):
             f.statut_transfert == "a_verifier"
             for f in self.flux
         )
-
 
 
 # ============================================================

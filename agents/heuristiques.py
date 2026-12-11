@@ -1,4 +1,3 @@
-
 """
 Règles par mots-clés utilisées UNIQUEMENT en mode mock (sans clé API).
 
@@ -8,10 +7,8 @@ hors ligne.
 En mode LLM, les agents produisent leurs propres analyses.
 
 Convention des mots-clés (texte normalisé : minuscules, sans accents) :
-- "mot"  : début de mot (comportement d'origine, utile pour les radicaux :
-            "biometr" détecte "biométrique") ;
-- "=mot" : mot entier, pluriel en « s » toléré
-            (évite "usa" dans "usage").
+- "mot"  : début de mot ;
+- "=mot" : mot entier avec pluriel en « s » facultatif.
 """
 
 import re
@@ -23,17 +20,20 @@ import unicodedata
 # ---------------------------------------------------------------------------
 
 def norm(texte: str) -> str:
-    """Normalise un texte : minuscules, suppression des accents
-    et harmonisation des apostrophes.
-    """
-    t = unicodedata.normalize("NFD", texte.lower())
+    """Normalise un texte : minuscules, suppression des accents."""
+
+    t = unicodedata.normalize("NFD", str(texte).lower())
 
     t = "".join(
         c for c in t
         if unicodedata.category(c) != "Mn"
     )
 
-    return t.replace("’", "'").replace("‘", "'")
+    return (
+        t.replace("’", "'")
+         .replace("‘", "'")
+    )
+
 
 def _motif(mot: str) -> str:
     """
@@ -42,6 +42,7 @@ def _motif(mot: str) -> str:
     'mot'  : début de mot.
     '=mot' : mot entier avec pluriel en s facultatif.
     """
+
     m = norm(mot)
 
     if m.startswith("="):
@@ -52,6 +53,7 @@ def _motif(mot: str) -> str:
 
 def contient(texte: str, *mots: str) -> bool:
     """Retourne True si au moins un mot-clé est présent."""
+
     t = norm(texte)
 
     return any(
@@ -61,7 +63,93 @@ def contient(texte: str, *mots: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# 2. Catégories de données personnelles
+# 2. Détection contextuelle des négations
+# ---------------------------------------------------------------------------
+
+
+def _mention_nie(
+    texte: str,
+    debut: int,
+    fin: int,
+) -> bool:
+    """
+    Vérifie si une mention est explicitement niée.
+
+    Les expressions d'opposition comme "mais", "cependant"
+    et "en revanche" séparent les contextes de négation.
+    """
+
+    # La négation ne traverse pas la ponctuation forte (fin de phrase).
+    avant = re.split(r"[.;:!?\n]", texte[max(0, debut - 70):debut])[-1]
+    apres = re.split(r"[.;:!?\n]", texte[fin:min(len(texte), fin + 70)])[0]
+
+    # Séparateurs qui interrompent la portée de la négation.
+    separateurs = (
+        "mais",
+        "cependant",
+        "toutefois",
+        "en revanche",
+        "par contre",
+        "néanmoins",
+        "neanmoins",
+        "alors que",
+        "tandis que",
+    )
+
+    # On conserve uniquement le contexte après
+    # le dernier séparateur d'opposition.
+    derniere_position = -1
+
+    for separateur in separateurs:
+        position = avant.rfind(separateur)
+        if position > derniere_position:
+            derniere_position = position
+
+    if derniere_position >= 0:
+        avant = avant[derniere_position + len(
+            separateurs[
+                next(
+                    i for i, s in enumerate(separateurs)
+                    if avant.rfind(s) == derniere_position
+                )
+            ]
+        ):]
+
+    # Négations avant la mention.
+    negations_avant = (
+        r"\baucun(?:e|s|es)?\b",
+        r"\bpas\s+de\b",
+        r"\bsans\b",
+        r"\bne\b.{0,45}\bpas\b",
+        r"\bn[' ]\w+\b.{0,45}\bpas\b",
+    )
+
+    if any(
+        re.search(motif, avant)
+        for motif in negations_avant
+    ):
+        return True
+
+    # Négations après la mention.
+    negations_apres = (
+        r"^\s*n[' ]\w+\b.{0,45}\bpas\b",
+        r"^\s*ne\b.{0,45}\bpas\b",
+        r"^\s*ne\s+sont\s+pas\b",
+        r"^\s*ne\s+seront\s+pas\b",
+    )
+
+    if any(
+        re.search(motif, apres)
+        for motif in negations_apres
+    ):
+        return True
+
+    return False
+
+
+
+# ---------------------------------------------------------------------------
+# 3. Catégories de données personnelles
 # ---------------------------------------------------------------------------
 
 MOTS_CATEGORIES = {
@@ -139,6 +227,8 @@ def categories_detectees(
     """
     Détecte les catégories de données par mots-clés.
 
+    Les mentions explicitement niées sont ignorées.
+
     sinon_autre=False :
         Retourne [] si aucune catégorie n'est détectée.
 
@@ -148,14 +238,34 @@ def categories_detectees(
     Important :
         Une liste vide ne signifie pas qu'il n'existe aucune donnée
         personnelle. Elle signifie seulement qu'aucune catégorie
-        n'a été détectée par les heuristiques.
+        n'a été détectée positivement par les heuristiques.
     """
 
-    trouvees = [
-        categorie
-        for categorie, mots in MOTS_CATEGORIES.items()
-        if contient(texte, *mots)
-    ]
+    texte_normalise = norm(texte)
+
+    trouvees = []
+
+    for categorie, mots in MOTS_CATEGORIES.items():
+
+        for mot in mots:
+
+            motif = _motif(mot)
+
+            for match in re.finditer(
+                motif,
+                texte_normalise
+            ):
+
+                if not _mention_nie(
+                    texte_normalise,
+                    match.start(),
+                    match.end(),
+                ):
+                    trouvees.append(categorie)
+                    break
+
+            if categorie in trouvees:
+                break
 
     if trouvees:
         return trouvees
@@ -164,7 +274,7 @@ def categories_detectees(
 
 
 # ---------------------------------------------------------------------------
-# 3. Domaines de l'Annexe III de l'AI Act
+# 4. Domaines de l'Annexe III de l'AI Act
 # ---------------------------------------------------------------------------
 
 DOMAINES_ANNEXE_III = {
@@ -267,7 +377,7 @@ def domaine_annexe_iii(texte: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 4. Transferts potentiels hors UE
+# 5. Transferts potentiels hors UE
 # ---------------------------------------------------------------------------
 
 PAYS_HORS_UE = {
@@ -329,7 +439,7 @@ MARQUEURS_HORS_UE = [
 
 
 # Les fournisseurs ne sont pas des pays.
-# Leur présence implique une vérification de la localisation réelle.
+# Leur présence nécessite une vérification de la localisation réelle.
 
 FOURNISSEURS_HORS_UE = [
     "groq",
@@ -345,9 +455,8 @@ def pays_hors_ue(texte: str) -> list[str]:
     """
     Retourne les pays hors UE explicitement mentionnés.
 
-    Attention :
-        La mention d'un pays ne prouve pas qu'un transfert
-        de données personnelles y est effectivement réalisé.
+    La mention d'un pays ne prouve pas qu'un transfert
+    de données personnelles y est effectivement réalisé.
     """
 
     return [
@@ -408,13 +517,8 @@ def hors_ue(texte: str) -> bool:
     """
     Fonction de compatibilité avec l'ancien code.
 
-    Attention :
-        True signifie qu'une vérification est nécessaire,
-        et non qu'un transfert hors UE est confirmé.
-
-    Pour les nouveaux développements, préférer :
-        transfert_hors_ue_a_verifier()
-        pays_hors_ue_confirme()
+    True signifie qu'une vérification est nécessaire,
+    et non qu'un transfert hors UE est confirmé.
     """
 
     return transfert_hors_ue_a_verifier(texte)

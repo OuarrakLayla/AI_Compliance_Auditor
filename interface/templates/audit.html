@@ -22,8 +22,8 @@
 
 <div class="carte llm"><h2>Agent 2 — Vérificateur-Base-Légale</h2>
   <table><tr><th>Finalité</th><th>Base légale</th><th>Conforme</th><th>Points d'attention</th></tr>
-  {% for a in etat.base_legale.analyses %}<tr><td>{{ a.finalite }}</td><td>{{ a.base_legale.replace('_',' ') }}<br><span class="muted">{{ a.articles|join(', ') }}</span></td>
-    <td>{{ '✔' if a.conforme else '✘' }}</td><td>{{ a.points_attention|join(' ') }}</td></tr>{% endfor %}</table>
+  {% for a in etat.base_legale.analyses %}<tr><td>{{ a.finalite }}</td><td>{{ (a.base_legale or 'non déterminée').replace('_',' ') }}<br><span class="muted">{{ a.articles|join(', ') }}</span></td>
+    <td>{{ '?' if a.conforme is none else ('✔' if a.conforme else '✘') }}</td><td>{{ a.points_attention|join(' ') }}</td></tr>{% endfor %}</table>
   <p class="muted">Sources RAG : {% for s in etat.base_legale.sources %}{{ s.source }} {{ s.article }}{{ ', ' if not loop.last }}{% endfor %}</p>
 </div>
 
