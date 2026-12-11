@@ -2,13 +2,16 @@
 
 - Itération 0 : rédige un PREMIER BROUILLON (et non « l'AIPD parfaite », Chapitre 1 §6.2).
 - Itérations suivantes : réécrit en appliquant la critique (erreurs détectées par le code).
-- Le calendrier d'application de l'AI Act est AJOUTÉ PAR LE CODE à la section 4
-  (le LLM n'écrit aucune date réglementaire).
+- Le LLM RÉDIGE, le CODE FINALISE : le code ajoute le calendrier AI Act, la note art. 22,
+  le statut du dossier (prêt ou sous réserve) et les risques résiduels. Le LLM n'écrit ni date
+  réglementaire, ni conclusion sur la validation, ni niveau résiduel.
 Modèle : GRAND (rédaction, raisonnement).
 """
+import re
+
 import config
 from core.llm import appeler_json
-from schemas.audit import AIPD, SECTIONS_AIPD, EtatAudit, SectionAIPD
+from schemas.audit import AIPD, INCONNU, SECTIONS_AIPD, EtatAudit, SectionAIPD
 from rag.search import articles_connus, formater_extraits, rechercher
 
 LIBELLES_NIVEAU = {"interdit": "pratique interdite", "haut_risque": "haut risque",
@@ -53,21 +56,24 @@ Règles strictes :
   dans les références autorisées, la base légale ou les extraits, et chacun pour son objet.
 - Si aucun article ne correspond, n'en cite pas.
 - Mentionne les trois risques : accès illégitime, modification non désirée, disparition des données.
-- Section 2 : traite la base légale, l'information des personnes, la sous-traitance et, s'il y a des
-  transferts hors UE, leur encadrement (décision d'adéquation puis garanties appropriées, si ces articles
-  sont autorisés). Si le système classe ou évalue des personnes, indique si la supervision humaine
-  décrite dans la cartographie écarte ou non le caractère exclusivement automatisé de la décision
-  (décision individuelle automatisée).
+- Section 2 : traite la base légale (si elle n'est pas déterminée, dis-le sans l'inventer), l'information
+  des personnes, la sous-traitance et, s'il y a des transferts hors UE, leur encadrement (décision
+  d'adéquation puis garanties appropriées, si ces articles sont autorisés). Si le système classe ou évalue
+  des personnes, décris la supervision humaine de la cartographie mais NE CONCLUS PAS sur l'art. 22 :
+  une note de confirmation est ajoutée automatiquement.
 - Cite la sécurité du traitement pour les mesures techniques si l'article est autorisé.
-- Section 6 : n'écris JAMAIS que l'AIPD est « validée » : la validation est faite ensuite par un humain.
-  Écris « prête pour validation par le responsable du traitement après avis du DPO ».
-  N'affirme pas qu'une consultation préalable de l'autorité de contrôle est exclue : indique que le DPO
-  doit le confirmer.
-- risques_residuels : un court paragraphe par risque (accès illégitime, modification non désirée,
-  disparition des données) avec le niveau calculé et les mesures prévues. N'invente aucun nouveau niveau.
+- Section 5 : reprends sous forme d'actions chaque point de la liste « Points à traiter » fournie,
+  ainsi que les mesures de l'évaluation.
+- Section 6 : n'écris JAMAIS que le dossier est « prêt » ou « validé » : le statut est ajouté
+  automatiquement et la validation est faite ensuite par un humain.
+  N'affirme pas qu'une consultation préalable de l'autorité de contrôle est exclue.
+- risques_residuels : laisse cette chaîne VIDE, elle est générée automatiquement.
 - N'indique AUCUNE date d'entrée en application de l'AI Act : le calendrier est ajouté automatiquement.
 - Pas de texte à compléter, pas de crochets. Ton professionnel et précis.
 - articles_cites : la liste des articles cités, au format « art. N RGPD » ou « art. N AI Act »."""
+
+MARQUEUR_ART22 = "\nPoint à confirmer (art. 22 RGPD)"
+MARQUEUR_STATUT = "\nStatut du dossier :"
 
 
 def _references_autorisees() -> str:
@@ -75,6 +81,117 @@ def _references_autorisees() -> str:
     return "\n".join(f"- art. {num} {source} : {objet}"
                      for (source, num), objet in REFERENCES.items() if (source, num) in connus)
 
+
+# ---------------------------------------------------------------------------
+# Règles déterministes (testables sans LLM)
+# ---------------------------------------------------------------------------
+
+def art22_a_confirmer(etat: EtatAudit) -> bool:
+    """Le système évalue/classe des personnes ou décide automatiquement : l'art. 22 mérite confirmation."""
+    c, ev = etat.cartographie, etat.evaluation
+    return ev.proposition.criteres_g29.evaluation_notation == 1 or c.decisions_automatisees is True
+
+
+def note_art22(etat: EtatAudit) -> str:
+    sup = etat.cartographie.supervision_humaine
+    decrite = ""
+    if sup.description and sup.description != INCONNU:
+        decrite = f" Supervision décrite : {sup.description.rstrip('.')}."
+    return ("Point à confirmer (art. 22 RGPD) : la supervision humaine décrite ne précise pas si elle couvre aussi "
+            "les personnes écartées ou moins bien classées par le système." + decrite +
+            " Si elle ne les couvre pas, le caractère exclusivement automatisé de ces décisions doit être "
+            "analysé avant validation.")
+
+
+def points_a_traiter(etat: EtatAudit) -> list[str]:
+    """Points qui empêchent de déclarer le dossier prêt pour validation (calculés par le code)."""
+    pts: list[str] = []
+    b, c = etat.base_legale, etat.cartographie
+    if b:
+        sans_base = [a.finalite for a in b.analyses if a.base_legale is None]
+        if sans_base:
+            pts.append("base légale à déterminer (art. 6 RGPD) pour : " + " ; ".join(sans_base))
+        non_conformes = [a.finalite for a in b.analyses if a.conforme is False]
+        if non_conformes:
+            pts.append("finalité(s) jugée(s) non conforme(s) : " + " ; ".join(non_conformes))
+        if c.a_transferts_hors_ue and b.transferts_encadres is not True:
+            pts.append("encadrement du transfert hors UE à documenter (art. 44 à 46 RGPD)")
+    if art22_a_confirmer(etat):
+        pts.append("couverture de la supervision humaine à confirmer (art. 22 RGPD)")
+    if c.informations_manquantes:
+        pts.append("informations manquantes : " + " ; ".join(c.informations_manquantes))
+    return pts
+
+
+def statut_dossier(points: list[str]) -> str:
+    if points:
+        return ("Statut du dossier : validation sous réserve. Points à traiter avant validation : "
+                + " ; ".join(points) + ".")
+    return "Statut du dossier : prêt pour validation par le responsable du traitement après avis du DPO."
+
+
+def risques_residuels_texte(etat: EtatAudit) -> str:
+    """Les niveaux initiaux sont calculés ; le niveau résiduel n'est PAS évalué par le système."""
+    ev = etat.evaluation
+    lignes = [
+        f"{LIBELLES_RISQUE[r.type]} : niveau initial {r.niveau} (gravité {r.gravite}/4, vraisemblance "
+        f"{r.vraisemblance}/4). Mesures prévues : {', '.join(r.mesures)}. "
+        "Niveau résiduel : non évalué, à déterminer par le DPO après mise en œuvre effective des mesures."
+        for r in ev.proposition.risques
+    ]
+    fin = ("Le niveau résiduel n'est pas calculé par le système : il dépend de la mise en œuvre réelle "
+           "des mesures.")
+    if ev.niveau_risque_global == "élevé":
+        fin += (" Le risque initial global étant élevé, le DPO doit examiner la nécessité d'une consultation "
+                "préalable de l'autorité de contrôle (art. 36 RGPD) si le risque résiduel reste élevé.")
+    return "\n".join(lignes + [fin])
+
+
+def _section(aipd: AIPD, numero: int):
+    for s in aipd.sections:
+        if s.titre.strip().startswith(f"{numero}."):
+            return s
+    return None
+
+
+def _sans_phrases(texte: str, motifs: tuple[str, ...]) -> str:
+    phrases = re.split(r"(?<=[.!?])\s+", texte.strip())
+    return " ".join(p for p in phrases if not any(re.search(m, p, re.I) for m in motifs))
+
+
+def _ajouter_calendrier(aipd: AIPD, etat: EtatAudit) -> None:
+    """Le CODE ajoute le calendrier AI Act à la section 4 (sans doublon)."""
+    texte = etat.evaluation.calendrier_ai_act
+    s4 = _section(aipd, 4)
+    if texte and s4 is not None and "Calendrier d'application" not in s4.contenu:
+        s4.contenu = s4.contenu.rstrip() + "\n" + texte
+
+
+def finaliser(aipd: AIPD, etat: EtatAudit) -> AIPD:
+    """Le code garantit libellés, art. 22, statut du dossier, risques résiduels et calendrier (idempotent)."""
+    for section in aipd.sections:
+        section.contenu = section.contenu.replace("haut_risque", "haut risque")
+    aipd.risques_residuels = risques_residuels_texte(etat)
+
+    s2 = _section(aipd, 2)
+    if s2 is not None and art22_a_confirmer(etat):
+        base = s2.contenu.split(MARQUEUR_ART22)[0]
+        base = _sans_phrases(base, (r"exclusivement automatis", r"[ée]carte le caract[èe]re"))
+        s2.contenu = (base + "\n" + note_art22(etat)).strip()
+
+    s6 = _section(aipd, 6)
+    if s6 is not None:
+        base = s6.contenu.split(MARQUEUR_STATUT)[0]
+        base = _sans_phrases(base, (r"pr[êe]te? pour validation", r"jug[ée]e? pr[êe]te?", r"est valid[ée]e?\b"))
+        s6.contenu = (base + "\n" + statut_dossier(points_a_traiter(etat))).strip()
+
+    _ajouter_calendrier(aipd, etat)
+    return aipd
+
+
+# ---------------------------------------------------------------------------
+# Mock et exécution
+# ---------------------------------------------------------------------------
 
 def _brouillon_mock(etat: EtatAudit, imparfait: bool) -> AIPD:
     """Rédaction par gabarit (mode mock).
@@ -117,37 +234,27 @@ def _brouillon_mock(etat: EtatAudit, imparfait: bool) -> AIPD:
         SectionAIPD(titre=SECTIONS_AIPD[5], contenu=(
             f"Critères G29 remplis : {ev.total_g29}/9. AIPD {obligation} ({ev.motif_aipd}, art. 35 RGPD). "
             f"{'Si le risque résiduel reste élevé, consulter la CNIL (art. 36 RGPD). ' if ev.niveau_risque_global == 'élevé' else ''}"
-            "Prête pour validation par le responsable du traitement après avis du DPO.")),
+            "Validation par le responsable du traitement après avis du DPO.")),
     ]
     cites = ["art. 5 RGPD", "art. 6 RGPD", "art. 22 RGPD", "art. 35 RGPD", "art. 6 AI Act", "art. 14 AI Act"]
     if imparfait:
         del sections[3]                          # défaut 1 : section AI Act oubliée
         sections[0].contenu += " Voir aussi art. 112 RGPD."   # défaut 2 : article inexistant
         cites.append("art. 112 RGPD")
-    return AIPD(titre=f"AIPD — {e.nom}", sections=sections, articles_cites=cites,
-                risques_residuels=f"Niveau global {ev.niveau_risque_global} après application du plan d'action.")
-
-
-def _ajouter_calendrier(aipd: AIPD, etat: EtatAudit) -> None:
-    """Le CODE ajoute le calendrier AI Act à la section 4 (sans doublon)."""
-    texte = etat.evaluation.calendrier_ai_act
-    if not texte:
-        return
-    for section in aipd.sections:
-        if section.titre.strip().startswith("4."):
-            if "Calendrier d'application" not in section.contenu:
-                section.contenu = section.contenu.rstrip() + "\n" + texte
-            return
+    return AIPD(titre=f"AIPD — {e.nom}", sections=sections, articles_cites=cites, risques_residuels="")
 
 
 def executer(etat: EtatAudit) -> dict:
     extraits = (rechercher("analyse d'impact AIPD contenu description nécessité proportionnalité", k=2, sources=["RGPD"])
                 + rechercher("méthode PIA quatre parties risques validation", k=2, sources=["CNIL"]))
+    points = points_a_traiter(etat)
     donnees = (f"Système : {etat.entree.model_dump_json()}\n\nCartographie :\n{etat.cartographie.model_dump_json(indent=1)}"
                f"\n\nBase légale :\n{etat.base_legale.model_dump_json(indent=1, exclude={'sources'})}"
                f"\n\nÉvaluation (verdicts à reprendre) :\n"
                f"{etat.evaluation.model_dump_json(indent=1, exclude={'sources_consultees', 'calendrier_ai_act', 'echeance_ai_act'})}"
-               f"\n\nRéférences autorisées :\n{_references_autorisees()}"
+               f"\n\nPoints à traiter (calculés par le code) :\n"
+               + ("\n".join(f"- {p}" for p in points) if points else "- aucun")
+               + f"\n\nRéférences autorisées :\n{_references_autorisees()}"
                f"\n\nExtraits :\n{formater_extraits(extraits)}")
 
     revision = etat.iteration > 0 and etat.critiques
@@ -165,9 +272,5 @@ def executer(etat: EtatAudit) -> dict:
                         etape=f"agent4_redacteur_v{etat.iteration + 1}", id_execution=etat.id_execution,
                         temperature=0.2)
 
-    # Le code garantit le libellé lisible, quel que soit le modèle
-    for section in aipd.sections:
-        section.contenu = section.contenu.replace("haut_risque", "haut risque")
-    aipd.risques_residuels = aipd.risques_residuels.replace("haut_risque", "haut risque")
-    _ajouter_calendrier(aipd, etat)
+    finaliser(aipd, etat)
     return {"aipd": aipd, "iteration": etat.iteration + 1}

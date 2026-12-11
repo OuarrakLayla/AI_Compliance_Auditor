@@ -31,12 +31,16 @@
   <p>{{ ev.proposition.justification_ai_act }}</p>
   <p><b>Obligations :</b></p><ul>{% for o in ev.obligations_ai_act %}<li>{{ o }}</li>{% endfor %}</ul>
   <p><b>AIPD :</b> {{ ev.motif_aipd }}</p>
+  {% if ev.informations_insuffisantes %}<p><b>Informations insuffisantes pour conclure :</b></p>
+  <ul>{% for i in ev.informations_insuffisantes %}<li>{{ i }}</li>{% endfor %}</ul>{% endif %}
   <table><tr><th>Risque CNIL</th><th>Gravité</th><th>Vraisemblance</th><th>Niveau</th><th>Mesures</th></tr>
   {% for r in ev.proposition.risques %}<tr><td>{{ r.type.replace('_',' ') }}</td><td>{{ r.gravite }}/4</td><td>{{ r.vraisemblance }}/4</td>
     <td><span class="badge b-{{ r.niveau|replace('é','e') }}">{{ r.niveau }}</span></td><td>{{ r.mesures|join(' ; ') }}</td></tr>{% endfor %}</table>
 </div>
 
 <div class="carte outil"><h2>Réflexion — critique déterministe</h2>
+  {% if etat.critiques and not etat.critiques[-1].ok %}<p><span class="badge b-eleve">{{ etat.critiques[-1].erreurs_deterministes|length }} erreur(s) non résolue(s)</span>
+    — à examiner avant de valider.</p>{% endif %}
   {% for cr in etat.critiques %}<p><b>Version {{ loop.index }} :</b>
     {% if cr.erreurs_deterministes %}{{ cr.erreurs_deterministes|length }} erreur(s)<ul>{% for e in cr.erreurs_deterministes %}<li>{{ e }}</li>{% endfor %}</ul>
     {% else %}<span class="badge b-valide">aucune erreur</span>{% endif %}</p>{% endfor %}

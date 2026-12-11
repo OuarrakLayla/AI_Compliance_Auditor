@@ -14,7 +14,7 @@ import config  # noqa: E402
 config.LLM_MODE = "mock"
 
 from agents.critique import extraire_references, verifier  # noqa: E402
-from agents.evaluateur_risque import appliquer_regles  # noqa: E402
+from agents.evaluateur_risque import LIBELLES_G29, appliquer_regles, calendrier_ai_act  # noqa: E402
 from schemas.audit import (AIPD, SECTIONS_AIPD, Cartographie, CriteresG29, DescriptionSysteme,  # noqa: E402
                           DonneeTraitee, EtatAudit, PropositionRisque, RisqueCNIL, SectionAIPD)
 from orchestration.graph import auditer  # noqa: E402
@@ -60,6 +60,11 @@ def test_niveau_risque_cnil():
     assert r.niveau == "élevé"
 
 
+def test_libelles_g29_complets():
+    """Chaque critère du schéma a un libellé (sinon KeyError dans le PDF)."""
+    assert set(LIBELLES_G29) == set(CriteresG29.model_fields)
+
+
 # --- Règles de l'Agent 3 -----------------------------------------------------
 def test_annexe_iii_donne_haut_risque():
     ev = appliquer_regles(_prop(domaine="emploi"), _etat())
@@ -79,6 +84,36 @@ def test_code_corrige_le_llm_sur_donnees_sensibles():
     carto = _carto(donnees=[DonneeTraitee(nom="dossier", categorie="sante", personnes_concernees="p", source="s")])
     ev = appliquer_regles(_prop(), _etat(carto))
     assert ev.proposition.criteres_g29.donnees_sensibles == 1
+
+
+def test_corrections_code_tracees():
+    carto = _carto(donnees=[DonneeTraitee(nom="dossier", categorie="sante", personnes_concernees="p", source="s")])
+    ev = appliquer_regles(_prop(), _etat(carto))
+    assert any("sensibles" in ligne.lower() for ligne in ev.corrections_code)
+
+
+def test_pas_de_correction_si_llm_deja_aligne():
+    carto = _carto(donnees=[DonneeTraitee(nom="dossier", categorie="sante", personnes_concernees="p", source="s")])
+    ev = appliquer_regles(_prop(donnees_sensibles=1), _etat(carto))
+    assert ev.corrections_code == []
+
+
+def test_donnees_penales_comptent_pour_g29_sans_etre_art9():
+    carto = _carto(donnees=[DonneeTraitee(nom="casier", categorie="infractions_penales",
+                                          personnes_concernees="p", source="s")])
+    assert carto.a_donnees_penales and not carto.a_donnees_sensibles   # distinction art. 9 / art. 10 conservée
+    ev = appliquer_regles(_prop(), _etat(carto))
+    assert ev.proposition.criteres_g29.donnees_sensibles == 1
+
+
+def test_calendrier_haut_risque_annexe_iii():
+    echeance, texte = calendrier_ai_act("haut_risque", False)
+    assert echeance == "2 décembre 2027" and "2026/1744" in texte
+
+
+def test_calendrier_interdit_mentionne_nouvelles_interdictions():
+    _, texte = calendrier_ai_act("interdit", False)
+    assert "2 février 2025" in texte and "2 décembre 2026" in texte
 
 
 # --- RAG et critique ---------------------------------------------------------
@@ -102,6 +137,21 @@ def test_critique_detecte_section_et_article():
     aipd = AIPD(titre="t", sections=[SectionAIPD(titre=SECTIONS_AIPD[0], contenu="Voir art. 112 RGPD. " * 3)])
     erreurs = " ".join(verifier(aipd, etat))
     assert "Section manquante" in erreurs and "art. 112 RGPD" in erreurs
+
+
+# --- Garde-fous du PDF ---------------------------------------------------------
+def test_pdf_refuse_sans_validateur(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DOSSIER_RAPPORTS", tmp_path)
+    with pytest.raises(ValueError):
+        generer_pdf(_etat(), "   ")
+    assert not list(tmp_path.glob("*.pdf"))
+
+
+def test_pdf_refuse_etat_incomplet(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DOSSIER_RAPPORTS", tmp_path)
+    with pytest.raises(ValueError):
+        generer_pdf(_etat(), "DPO test")   # ni évaluation ni AIPD
+    assert not list(tmp_path.glob("*.pdf"))
 
 
 # --- Bout en bout ------------------------------------------------------------

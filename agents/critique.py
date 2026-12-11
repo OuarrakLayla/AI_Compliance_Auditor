@@ -38,6 +38,45 @@ def texte_complet(aipd: AIPD) -> str:
                      + aipd.articles_cites + [aipd.risques_residuels])
 
 
+_AIPD = re.compile(r"\b(?:aipd|analyse d.impact)\b")
+# « non obligatoire », « n'est pas obligatoire », « n'étant pas obligatoirement requise », « facultative »
+_NEGATION = re.compile(r"\b(?:non|pas|nullement)\b[^.;\n]{0,40}?\bobligatoir|\bfacultative\b")
+_COUPE = re.compile(r"(?<!art)\.\s|[;\n]")
+_BASE_DIT_INCERTAINE = re.compile(r"\bbase legale\b(?:[^.;\n]|(?<=art)\.){0,150}?(?:determin|defini|design|etabli|confirm|precis|documente)")
+_MANQUE = re.compile(r"manquant|non precis|a preciser|a confirmer|a verifier|a determiner|inconnu|reste a")
+
+
+def verdict_aipd_exprime(t: str) -> tuple[bool, bool]:
+    """(dit « obligatoire », dit « non obligatoire ») d'après les phrases qui parlent de l'AIPD.
+
+    `t` est le texte normalisé (minuscules, sans accents). On regarde la fin de la phrase après chaque
+    mention de l'AIPD, pour accepter les formulations équivalentes sans confondre avec une autre
+    obligation (ex. « la consultation préalable n'est pas obligatoire »).
+    """
+    oblig = non_oblig = False
+    for m in _AIPD.finditer(t):
+        segment = _COUPE.split(t[m.end():m.end() + 150])[0]
+        if _NEGATION.search(segment):
+            non_oblig = True
+        elif "obligatoir" in segment:
+            oblig = True
+    return oblig, non_oblig
+
+
+def verifier_coherence_agents(etat: EtatAudit, t: str) -> list[str]:
+    """Le rapport doit refléter ce que les agents 1 et 2 ont signalé comme incertain (texte normalisé `t`)."""
+    erreurs: list[str] = []
+    c, b = etat.cartographie, etat.base_legale
+    if b is not None and any(a.base_legale is None for a in b.analyses) and not _BASE_DIT_INCERTAINE.search(t):
+        erreurs.append("La base légale n'est pas déterminée par l'Agent 2 : le rapport doit l'indiquer "
+                       "(à déterminer, art. 6 RGPD), sans l'inventer.")
+    if c is not None and c.informations_manquantes and not _MANQUE.search(t):
+        erreurs.append("La cartographie signale des informations manquantes : le rapport ne les mentionne pas.")
+    if c is not None and c.transferts_a_verifier and not c.a_transferts_hors_ue and "transfert" not in t:
+        erreurs.append("Des transferts sont à vérifier (localisation inconnue) mais le rapport n'en parle pas.")
+    return erreurs
+
+
 def verifier(aipd: AIPD, etat: EtatAudit) -> list[str]:
     erreurs = []
     texte = texte_complet(aipd)
@@ -66,9 +105,10 @@ def verifier(aipd: AIPD, etat: EtatAudit) -> list[str]:
                           "transparence": "transparence", "minimal": "minimal"}[ev.niveau_ai_act]
         if attendu_niveau not in t:
             erreurs.append(f"Le niveau AI Act calculé (« {attendu_niveau} ») n'apparaît pas.")
-        if ev.aipd_obligatoire and ("non obligatoire" in t or "obligatoire" not in t):
+        dit_oblig, dit_non_oblig = verdict_aipd_exprime(t)
+        if ev.aipd_obligatoire and not dit_oblig:
             erreurs.append("Incohérence : l'AIPD est OBLIGATOIRE selon l'évaluation.")
-        if not ev.aipd_obligatoire and "non obligatoire" not in t:
+        if not ev.aipd_obligatoire and not dit_non_oblig:
             erreurs.append("Incohérence : l'AIPD est NON OBLIGATOIRE (mais recommandée) selon l'évaluation.")
 
     # 4. Les trois risques CNIL
@@ -80,7 +120,10 @@ def verifier(aipd: AIPD, etat: EtatAudit) -> list[str]:
     if etat.cartographie and etat.cartographie.a_transferts_hors_ue and "transfert" not in t:
         erreurs.append("Des flux hors UE existent mais les transferts (art. 44 à 49 RGPD) ne sont pas traités.")
 
-    # 6. Texte à compléter
+    # 6. Cohérence avec les autres agents (base légale, informations manquantes, transferts à vérifier)
+    erreurs += verifier_coherence_agents(etat, t)
+
+    # 7. Texte à compléter
     if re.search(r"\[(?:\.\.\.|…|à compléter|todo|xxx)[^\]]*\]|à compléter|\bTODO\b|\bXXX\b", texte, re.I):
         erreurs.append("Le texte contient des éléments à compléter ou entre crochets.")
     return erreurs

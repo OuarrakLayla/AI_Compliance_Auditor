@@ -711,6 +711,17 @@ class EvaluationRisque(BaseModel):
         default_factory=list
     )
 
+    # Corrections apportées par le code à la proposition du LLM
+    # (critères G29 déduits de la cartographie, indicateurs non corroborés).
+    corrections_code: list[str] = Field(
+        default_factory=list
+    )
+
+    # Informations absentes qui empêchent de conclure avec certitude (calculées par le code).
+    informations_insuffisantes: list[str] = Field(
+        default_factory=list
+    )
+
 
 # ============================================================
 # AGENT 4 : RÉDACTEUR-AIPD ET CRITIQUE

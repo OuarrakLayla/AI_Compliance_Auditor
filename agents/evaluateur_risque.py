@@ -4,8 +4,16 @@ Principe clé (Chapitres 1 et 2) : le LLM JUGE, le CODE CALCULE.
 - Le LLM propose : domaine de l'annexe III, 9 critères G29 en 0/1, 3 risques CNIL notés 1-4.
 - Le code décide : niveau AI Act, obligations, total G29, AIPD obligatoire, niveau global,
   calendrier d'application de l'AI Act.
-- Le code corrige aussi les critères G29 qui se déduisent de la cartographie (fait structuré).
+- Le code corrige aussi les critères G29 qui se déduisent de la cartographie (fait structuré)
+  et trace chaque correction dans `corrections_code`.
 - Le code vérifie que les 3 risques CNIL sont bien distincts.
+
+Limites assumées (à citer dans le rapport / la soutenance) :
+- La classification « haut risque » est prudente : toute détection d'un domaine de l'annexe III
+  entraîne ce niveau ; les dérogations de l'art. 6(3) de l'AI Act ne sont pas évaluées
+  automatiquement (elles exigent une analyse humaine).
+- Le seuil de deux critères G29 (WP248) est un indicateur, pas une règle juridique absolue.
+- La grille de niveau de risque (gravité x vraisemblance) est une convention du projet.
 """
 import config
 from agents import heuristiques as h
@@ -25,6 +33,20 @@ SYSTEME = """Tu es l'Évaluateur-Risque, expert AI Act et méthode PIA de la CNI
    mesures concrètes. Reste prudent et justifié."""
 
 TYPES_RISQUE = {"acces_illegitime", "modification_non_desiree", "disparition_donnees"}
+
+# Libellés lisibles des 9 critères du G29 (WP248). Les clés DOIVENT correspondre
+# exactement aux champs de schemas.audit.CriteresG29 (vérifié par un test).
+LIBELLES_G29 = {
+    "evaluation_notation": "Évaluation ou notation (profilage, scoring)",
+    "decision_automatique_effet_juridique": "Décision automatisée avec effet juridique ou similaire",
+    "surveillance_systematique": "Surveillance systématique",
+    "donnees_sensibles": "Données sensibles ou à caractère hautement personnel",
+    "grande_echelle": "Traitement à grande échelle",
+    "croisement_donnees": "Croisement ou combinaison de jeux de données",
+    "personnes_vulnerables": "Personnes vulnérables",
+    "usage_innovant": "Usage innovant ou nouvelle solution technologique",
+    "exclusion_droit_service": "Traitement pouvant exclure d'un droit, d'un service ou d'un contrat",
+}
 
 OBLIGATIONS = {
     "interdit": ["Retrait ou abandon du système : pratique interdite (AI Act, art. 5)"],
@@ -46,9 +68,11 @@ OBLIGATIONS = {
 def calendrier_ai_act(niveau: str, transparence: bool) -> tuple[str, str]:
     """Calendrier d'application (calculé par le code, pas par le LLM).
 
-    Source : règlement (UE) 2026/1744 du 8 juillet 2026 (entré en vigueur le 27 juillet 2026) :
-    les exigences des systèmes à haut risque de l'annexe III s'appliquent à compter du
-    2 décembre 2027 (initialement 2 août 2026). À revérifier au Journal officiel si le texte évolue.
+    Source : règlement (UE) 2026/1744 du 8 juillet 2026 (publié au JOUE le 24 juillet 2026,
+    entré en vigueur le 27 juillet 2026) : les exigences des systèmes à haut risque de l'annexe III
+    s'appliquent à compter du 2 décembre 2027 (initialement 2 août 2026). Ce règlement ajoute
+    aussi des interdictions à l'art. 5, applicables depuis le 2 décembre 2026.
+    À revérifier sur EUR-Lex (texte officiel) avant la version finale.
     Le texte évite volontairement toute référence « art. N AI Act » non couverte par le corpus RAG.
     """
     if niveau == "haut_risque":
@@ -65,7 +89,9 @@ def calendrier_ai_act(niveau: str, transparence: bool) -> tuple[str, str]:
         return echeance, texte
     if niveau == "interdit":
         return ("2 février 2025 (déjà applicable)",
-                "Calendrier d'application : les pratiques interdites sont applicables depuis le 2 février 2025.")
+                "Calendrier d'application : les pratiques interdites sont applicables depuis le 2 février 2025 ; "
+                "les interdictions complémentaires introduites par le règlement (UE) 2026/1744 "
+                "sont applicables depuis le 2 décembre 2026.")
     if niveau == "transparence":
         return ("2 août 2026 (déjà applicable)",
                 "Calendrier d'application : les obligations de transparence du chapitre IV de l'AI Act "
@@ -135,21 +161,51 @@ def _mock(etat: EtatAudit) -> PropositionRisque:
                              criteres_g29=criteres, risques=risques)
 
 
+def informations_insuffisantes(etat: EtatAudit) -> list[str]:
+    """Ce qui manque pour conclure avec certitude (calculé par le code, jamais par le LLM)."""
+    c, b = etat.cartographie, etat.base_legale
+    infos: list[str] = []
+    for champ, libelle in (("grande_echelle", "traitement à grande échelle"),
+                           ("personnes_vulnerables", "présence de personnes vulnérables"),
+                           ("decisions_automatisees", "décisions automatisées")):
+        if getattr(c, champ) is None:
+            infos.append(f"Critère G29 « {libelle} » non établi : information absente de la description")
+    a_verifier = [f for f in c.flux if f.statut_transfert == "a_verifier"]
+    if a_verifier:
+        infos.append("Localisation à vérifier pour : " + " ; ".join(f.destination for f in a_verifier))
+    if b is not None:
+        sans_base = [a.finalite for a in b.analyses if a.base_legale is None]
+        if sans_base:
+            infos.append("Base légale non déterminée pour : " + " ; ".join(sans_base))
+    infos += [f"Cartographie : {m}" for m in c.informations_manquantes]
+    return infos
+
+
 def appliquer_regles(prop: PropositionRisque, etat: EtatAudit,
                      sources: list[Extrait] | None = None) -> EvaluationRisque:
     """Partie déterministe (bloc VERT) : testable unitairement."""
     verifier_risques(prop)
     c = etat.cartographie
-    # 1) Correction des critères G29 déductibles de la cartographie (fait > avis du LLM)
-    crit = prop.criteres_g29.model_copy(update={
-        "donnees_sensibles": int(c.a_donnees_sensibles or prop.criteres_g29.donnees_sensibles),
-        "grande_echelle": int((c.grande_echelle is True) or prop.criteres_g29.grande_echelle),
-        "personnes_vulnerables": int((c.personnes_vulnerables is True) or prop.criteres_g29.personnes_vulnerables),
-        "decision_automatique_effet_juridique": int((c.decisions_automatisees is True) or prop.criteres_g29.decision_automatique_effet_juridique),
+
+    # 1) Correction des critères G29 déductibles de la cartographie (fait > avis du LLM).
+    #    Le critère « données sensibles ou hautement personnelles » du G29 couvre aussi les
+    #    données pénales (art. 10 RGPD) : la cartographie les distingue de l'art. 9, mais elles
+    #    comptent bien pour ce critère.
+    avant = prop.criteres_g29
+    crit = avant.model_copy(update={
+        "donnees_sensibles": int(c.a_donnees_sensibles or c.a_donnees_penales or avant.donnees_sensibles),
+        "grande_echelle": int((c.grande_echelle is True) or avant.grande_echelle),
+        "personnes_vulnerables": int((c.personnes_vulnerables is True) or avant.personnes_vulnerables),
+        "decision_automatique_effet_juridique": int(
+            (c.decisions_automatisees is True) or avant.decision_automatique_effet_juridique),
     })
+    corrections = [
+        f"Critère « {LIBELLES_G29[k]} » passé de 0 à 1 d'après la cartographie"
+        for k in LIBELLES_G29 if getattr(avant, k) == 0 and getattr(crit, k) == 1
+    ]
     prop = prop.model_copy(update={"criteres_g29": crit})
 
-    # 2) Niveau AI Act
+    # 2) Niveau AI Act (classification prudente : dérogations de l'art. 6(3) non évaluées)
     if prop.pratique_interdite:
         niveau = "interdit"
     elif prop.domaine_annexe_iii != "aucun":
@@ -164,14 +220,19 @@ def appliquer_regles(prop: PropositionRisque, etat: EtatAudit,
         obligations += OBLIGATIONS["transparence"]
     echeance, calendrier = calendrier_ai_act(niveau, transparence)
 
-    # 3) AIPD obligatoire ? (règle G29 : au moins 2 critères ; ou haut risque AI Act)
+    # 3) AIPD requise ? Règle de décision du projet : au moins 2 critères G29 (indicateur WP248,
+    #    à apprécier selon le contexte) ; ou système à haut risque / interdit.
     total = crit.total()
     if total >= 2:
-        aipd, motif = True, f"{total} critères G29 remplis (seuil : 2)"
-    elif niveau in ("haut_risque", "interdit"):
-        aipd, motif = True, "Système à haut risque au sens de l'AI Act traitant des données personnelles"
+        aipd, motif = True, f"{total} critères G29 remplis (seuil : 2, indicateur WP248 à apprécier selon le contexte)"
+    elif niveau == "haut_risque":
+        aipd, motif = True, ("Système à haut risque au sens de l'AI Act traitant des données personnelles : "
+                             "AIPD retenue par prudence (règle de décision du projet)")
+    elif niveau == "interdit":
+        aipd, motif = True, ("Système relevant d'une pratique interdite : retrait recommandé ; "
+                             "analyse conservée à titre documentaire")
     else:
-        aipd, motif = False, f"{total} critère(s) G29 rempli(s) : AIPD non obligatoire mais recommandée"
+        aipd, motif = False, f"{total} critère(s) G29 rempli(s) : AIPD non requise selon la règle du projet mais recommandée"
 
     # 4) Niveau de risque global = le pire des 3 risques CNIL
     ordre = {"faible": 0, "modéré": 1, "élevé": 2}
@@ -181,7 +242,9 @@ def appliquer_regles(prop: PropositionRisque, etat: EtatAudit,
                             total_g29=total, aipd_obligatoire=aipd, motif_aipd=motif,
                             niveau_risque_global=pire, echeance_ai_act=echeance,
                             calendrier_ai_act=calendrier,
-                            sources_consultees=_dedoublonner(sources or []))
+                            sources_consultees=_dedoublonner(sources or []),
+                            corrections_code=corrections,
+                            informations_insuffisantes=informations_insuffisantes(etat))
 
 
 def _proposer(etat: EtatAudit, utilisateur: str, etape: str) -> PropositionRisque:

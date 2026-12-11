@@ -52,6 +52,13 @@ def lister() -> list[tuple[str, dict]]:
 
 
 def decider(id_exec: str, statut: Statut, validateur: str, commentaire: str = "", pdf: str | None = None) -> None:
+    """Décision humaine explicite : statut valide/rejete, validateur identifié, PDF seulement si validé."""
+    if statut not in ("valide", "rejete"):
+        raise ValueError(f"Statut de décision invalide : {statut!r}")
+    if not (validateur or "").strip():
+        raise ValueError("Le nom du validateur est obligatoire.")
+    if statut == "rejete" and pdf:
+        raise ValueError("Un audit rejeté ne produit pas de PDF.")
     with _verrou:
         d = _lire()
         if id_exec not in d:

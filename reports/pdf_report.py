@@ -1,6 +1,7 @@
 """Génération du rapport PDF de l'AIPD (bloc VERT, ReportLab).
 
 Le PDF n'est produit qu'APRÈS validation humaine (voir reports/file_revue.py).
+Garde-fous dans ce module : un validateur nommé et un état complet sont exigés.
 """
 from __future__ import annotations
 
@@ -16,8 +17,17 @@ from reportlab.lib.units import cm
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 import config
-from agents.redacteur_aipd import LIBELLES_RISQUE
+from agents.evaluateur_risque import LIBELLES_G29
 from schemas.audit import EtatAudit
+
+try:
+    from agents.redacteur_aipd import LIBELLES_RISQUE
+except ImportError:   # repli si la constante n'existe pas (ou plus) dans l'Agent 4
+    LIBELLES_RISQUE = {
+        "acces_illegitime": "Accès illégitime à des données",
+        "modification_non_desiree": "Modification non désirée de données",
+        "disparition_donnees": "Disparition de données",
+    }
 
 _REMPLACEMENTS = {"→": "->", "≥": ">=", "≤": "<=", "×": "x", "✓": "OK", "’": "'"}
 ROUGE, GRIS, VERT = colors.HexColor("#E53E3E"), colors.HexColor("#4A5568"), colors.HexColor("#38A169")
@@ -69,6 +79,13 @@ def lignes_sources(etat: EtatAudit) -> list[str]:
 
 
 def generer_pdf(etat: EtatAudit, validateur: str, commentaire: str = "") -> Path:
+    # Garde-fous : pas de rapport sans validateur identifié ni sans analyse complète.
+    if not validateur or not validateur.strip():
+        raise ValueError("Validation humaine requise : aucun validateur indiqué.")
+    if etat.cartographie is None or etat.evaluation is None or etat.aipd is None:
+        raise ValueError("Rapport incomplet : cartographie, évaluation et AIPD sont requises.")
+    Path(config.DOSSIER_RAPPORTS).mkdir(parents=True, exist_ok=True)
+
     st = getSampleStyleSheet()
     corps = ParagraphStyle("corps", parent=st["BodyText"], fontSize=10, leading=14)
     petit = ParagraphStyle("petit", parent=corps, fontSize=8.5, leading=11)
@@ -77,36 +94,56 @@ def generer_pdf(etat: EtatAudit, validateur: str, commentaire: str = "") -> Path
     centre = ParagraphStyle("c", parent=corps, alignment=TA_CENTER)
 
     e, c, ev, aipd = etat.entree, etat.cartographie, etat.evaluation, etat.aipd
-    chemin = config.DOSSIER_RAPPORTS / f"AIPD_{etat.id_execution}.pdf"
+    chemin = Path(config.DOSSIER_RAPPORTS) / f"AIPD_{etat.id_execution}.pdf"
     doc = SimpleDocTemplate(str(chemin), pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm,
                             topMargin=2 * cm, bottomMargin=2 * cm, title=aipd.titre)
     h = []
+
+    criteres = ev.proposition.criteres_g29.model_dump()
+    retenus = [LIBELLES_G29[k] for k, v in criteres.items() if v]
 
     # Page de garde + synthèse
     h += [_p(aipd.titre, h1), _p(f"Organisation : {e.organisation}", centre),
           _p(f"Généré le {datetime.now():%d/%m/%Y %H:%M} — exécution {etat.id_execution}", centre),
           Spacer(1, 0.6 * cm), _p("Synthèse", h2)]
-    synthese = [["Indicateur", "Résultat"],
-                ["Niveau AI Act", ev.niveau_ai_act.replace("_", " ")]]
+    synthese = [["Niveau AI Act", ev.niveau_ai_act.replace("_", " ")]]
     if ev.echeance_ai_act:
         synthese.append(["Échéance d'application (AI Act)", ev.echeance_ai_act])
     synthese += [["Critères G29 remplis", f"{ev.total_g29} / 9"],
-                 ["AIPD obligatoire", "Oui" if ev.aipd_obligatoire else "Non (recommandée)"],
-                 ["Niveau de risque global", ev.niveau_risque_global],
+                 ["Critères retenus", ", ".join(retenus) if retenus else "Aucun"],
+                 ["AIPD requise (règle de décision du projet)", "Oui" if ev.aipd_obligatoire else "Non (recommandée)"],
+                 ["Niveau de risque global (initial)", ev.niveau_risque_global],
                  ["Transferts hors UE", "Oui" if c.a_transferts_hors_ue else "Non"],
                  ["Données sensibles (art. 9)", "Oui" if c.a_donnees_sensibles else "Non"]]
-    h.append(_tableau([[_p(a, corps), _p(b, corps)] for a, b in synthese], [8 * cm, 9 * cm]))
+    lignes_synthese = [["Indicateur", "Résultat"]] + [[_p(a, corps), _p(b, corps)] for a, b in synthese]
+    h.append(_tableau(lignes_synthese, [8 * cm, 9 * cm]))
 
     # Cartographie des risques CNIL
     h.append(_p("Cartographie des risques (méthode PIA CNIL)", h2))
     lignes = [["Risque", "Gravité", "Vraisemblance", "Niveau"]]
     for r in ev.proposition.risques:
-        lignes.append([LIBELLES_RISQUE[r.type], f"{r.gravite}/4", f"{r.vraisemblance}/4", r.niveau])
+        lignes.append([LIBELLES_RISQUE.get(r.type, r.type), f"{r.gravite}/4", f"{r.vraisemblance}/4", r.niveau])
     t = _tableau(lignes, [7 * cm, 3 * cm, 3.5 * cm, 3.5 * cm])
     for i, r in enumerate(ev.proposition.risques, 1):
         couleur = {"élevé": ROUGE, "modéré": colors.orange, "faible": VERT}[r.niveau]
         t.setStyle(TableStyle([("TEXTCOLOR", (3, i), (3, i), couleur)]))
     h.append(t)
+
+    # Critères G29 et corrections du code
+    h.append(_p("Critères du G29 (WP248)", h2))
+    h.append(_tableau([["Critère", "Rempli"]] +
+                      [[_p(LIBELLES_G29[k], petit), "Oui" if v else "Non"] for k, v in criteres.items()],
+                      [12 * cm, 5 * cm]))
+    if ev.corrections_code:
+        h.append(_p("Corrections appliquées par le code à la proposition du LLM", h2))
+        for ligne in ev.corrections_code:
+            h.append(_p(f"• {ligne}", petit))
+
+    # Ce qui empêche de conclure avec certitude (calculé par l'Agent 3)
+    if ev.informations_insuffisantes:
+        h.append(_p("Informations insuffisantes pour conclure", h2))
+        for ligne in ev.informations_insuffisantes:
+            h.append(_p(f"• {ligne}", petit))
 
     # Corps de l'AIPD
     h.append(PageBreak())
@@ -128,10 +165,15 @@ def generer_pdf(etat: EtatAudit, validateur: str, commentaire: str = "") -> Path
     for i, cr in enumerate(etat.critiques, 1):
         h.append(_p(f"Version {i} : {len(cr.erreurs_deterministes)} erreur(s). "
                     + (" ; ".join(cr.erreurs_deterministes) if cr.erreurs_deterministes else "Aucune erreur."), petit))
+    if etat.critiques and not etat.critiques[-1].ok:
+        h.append(_p(f"ATTENTION : {len(etat.critiques[-1].erreurs_deterministes)} erreur(s) non résolue(s) à l'issue "
+                    "de la boucle de réflexion. Le validateur doit les examiner.", petit))
     h += [_p("Validation humaine", h2),
           _p(f"Validé par : {validateur} — le {datetime.now():%d/%m/%Y %H:%M}. {commentaire}", corps),
           Spacer(1, 0.4 * cm),
           _p("Ce rapport est une aide à la décision générée par un système d'IA. Il ne remplace pas l'avis "
-             "du délégué à la protection des données ni une analyse juridique.", petit)]
+             "du délégué à la protection des données ni une analyse juridique. La classification AI Act est "
+             "prudente (dérogations de l'art. 6(3) non évaluées) ; le seuil de deux critères G29 est un "
+             "indicateur à apprécier selon le contexte du traitement.", petit)]
     doc.build(h)
     return chemin
