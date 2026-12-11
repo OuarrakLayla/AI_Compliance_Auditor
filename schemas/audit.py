@@ -1,4 +1,3 @@
-
 """Contrats de données Pydantic v2 entre les agents.
 
 Chaque agent produit un objet typé et validé.
@@ -699,6 +698,18 @@ class EvaluationRisque(BaseModel):
         "modéré",
         "élevé",
     ]
+
+    # Calculés par le code (jamais par le LLM).
+    # Échéance courte, affichée dans la synthèse du PDF.
+    echeance_ai_act: str = ""
+
+    # Paragraphe de calendrier d'application, ajouté à la section 4 de l'AIPD.
+    calendrier_ai_act: str = ""
+
+    # Extraits consultés par l'Agent 3 (métadonnées seules, texte vidé).
+    sources_consultees: list[Extrait] = Field(
+        default_factory=list
+    )
 
 
 # ============================================================

@@ -1,0 +1,6 @@
+{
+  "nom": "TriCV",
+  "organisation": "Cabinet de recrutement Atlas",
+  "description": "Application de tri automatique des CV pour le recrutement, hébergée aux États-Unis via OpenAI. Les candidats envoient leur CV et leurs coordonnées par un formulaire en ligne. Le système analyse les CV avec un modèle de langage et classe les candidats par pertinence. Un recruteur valide chaque présélection avant tout contact avec les candidats. Les données sont conservées 12 mois dans une base de données en France.",
+  "pays_hebergement": "États-Unis (OpenAI)"
+}

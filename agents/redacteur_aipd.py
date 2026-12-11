@@ -2,6 +2,8 @@
 
 - Itération 0 : rédige un PREMIER BROUILLON (et non « l'AIPD parfaite », Chapitre 1 §6.2).
 - Itérations suivantes : réécrit en appliquant la critique (erreurs détectées par le code).
+- Le calendrier d'application de l'AI Act est AJOUTÉ PAR LE CODE à la section 4
+  (le LLM n'écrit aucune date réglementaire).
 Modèle : GRAND (rédaction, raisonnement).
 """
 import config
@@ -27,6 +29,7 @@ REFERENCES = {
     ("RGPD", "35"): "obligation et contenu de l'AIPD (jamais une base légale)",
     ("RGPD", "36"): "consultation préalable de l'autorité de contrôle",
     ("RGPD", "44"): "principe général des transferts hors UE",
+    ("RGPD", "45"): "décision d'adéquation (transferts vers un pays tiers)",
     ("RGPD", "46"): "garanties appropriées (clauses contractuelles types)",
     ("AI Act", "6"): "classification des systèmes à haut risque",
     ("AI Act", "9"): "système de gestion des risques",
@@ -50,6 +53,19 @@ Règles strictes :
   dans les références autorisées, la base légale ou les extraits, et chacun pour son objet.
 - Si aucun article ne correspond, n'en cite pas.
 - Mentionne les trois risques : accès illégitime, modification non désirée, disparition des données.
+- Section 2 : traite la base légale, l'information des personnes, la sous-traitance et, s'il y a des
+  transferts hors UE, leur encadrement (décision d'adéquation puis garanties appropriées, si ces articles
+  sont autorisés). Si le système classe ou évalue des personnes, indique si la supervision humaine
+  décrite dans la cartographie écarte ou non le caractère exclusivement automatisé de la décision
+  (décision individuelle automatisée).
+- Cite la sécurité du traitement pour les mesures techniques si l'article est autorisé.
+- Section 6 : n'écris JAMAIS que l'AIPD est « validée » : la validation est faite ensuite par un humain.
+  Écris « prête pour validation par le responsable du traitement après avis du DPO ».
+  N'affirme pas qu'une consultation préalable de l'autorité de contrôle est exclue : indique que le DPO
+  doit le confirmer.
+- risques_residuels : un court paragraphe par risque (accès illégitime, modification non désirée,
+  disparition des données) avec le niveau calculé et les mesures prévues. N'invente aucun nouveau niveau.
+- N'indique AUCUNE date d'entrée en application de l'AI Act : le calendrier est ajouté automatiquement.
 - Pas de texte à compléter, pas de crochets. Ton professionnel et précis.
 - articles_cites : la liste des articles cités, au format « art. N RGPD » ou « art. N AI Act »."""
 
@@ -101,7 +117,7 @@ def _brouillon_mock(etat: EtatAudit, imparfait: bool) -> AIPD:
         SectionAIPD(titre=SECTIONS_AIPD[5], contenu=(
             f"Critères G29 remplis : {ev.total_g29}/9. AIPD {obligation} ({ev.motif_aipd}, art. 35 RGPD). "
             f"{'Si le risque résiduel reste élevé, consulter la CNIL (art. 36 RGPD). ' if ev.niveau_risque_global == 'élevé' else ''}"
-            "Validation par le responsable du traitement après avis du DPO.")),
+            "Prête pour validation par le responsable du traitement après avis du DPO.")),
     ]
     cites = ["art. 5 RGPD", "art. 6 RGPD", "art. 22 RGPD", "art. 35 RGPD", "art. 6 AI Act", "art. 14 AI Act"]
     if imparfait:
@@ -112,12 +128,25 @@ def _brouillon_mock(etat: EtatAudit, imparfait: bool) -> AIPD:
                 risques_residuels=f"Niveau global {ev.niveau_risque_global} après application du plan d'action.")
 
 
+def _ajouter_calendrier(aipd: AIPD, etat: EtatAudit) -> None:
+    """Le CODE ajoute le calendrier AI Act à la section 4 (sans doublon)."""
+    texte = etat.evaluation.calendrier_ai_act
+    if not texte:
+        return
+    for section in aipd.sections:
+        if section.titre.strip().startswith("4."):
+            if "Calendrier d'application" not in section.contenu:
+                section.contenu = section.contenu.rstrip() + "\n" + texte
+            return
+
+
 def executer(etat: EtatAudit) -> dict:
     extraits = (rechercher("analyse d'impact AIPD contenu description nécessité proportionnalité", k=2, sources=["RGPD"])
                 + rechercher("méthode PIA quatre parties risques validation", k=2, sources=["CNIL"]))
     donnees = (f"Système : {etat.entree.model_dump_json()}\n\nCartographie :\n{etat.cartographie.model_dump_json(indent=1)}"
                f"\n\nBase légale :\n{etat.base_legale.model_dump_json(indent=1, exclude={'sources'})}"
-               f"\n\nÉvaluation (verdicts à reprendre) :\n{etat.evaluation.model_dump_json(indent=1)}"
+               f"\n\nÉvaluation (verdicts à reprendre) :\n"
+               f"{etat.evaluation.model_dump_json(indent=1, exclude={'sources_consultees', 'calendrier_ai_act', 'echeance_ai_act'})}"
                f"\n\nRéférences autorisées :\n{_references_autorisees()}"
                f"\n\nExtraits :\n{formater_extraits(extraits)}")
 
@@ -140,4 +169,5 @@ def executer(etat: EtatAudit) -> dict:
     for section in aipd.sections:
         section.contenu = section.contenu.replace("haut_risque", "haut risque")
     aipd.risques_residuels = aipd.risques_residuels.replace("haut_risque", "haut risque")
+    _ajouter_calendrier(aipd, etat)
     return {"aipd": aipd, "iteration": etat.iteration + 1}

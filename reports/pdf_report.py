@@ -21,6 +21,7 @@ from schemas.audit import EtatAudit
 
 _REMPLACEMENTS = {"→": "->", "≥": ">=", "≤": "<=", "×": "x", "✓": "OK", "’": "'"}
 ROUGE, GRIS, VERT = colors.HexColor("#E53E3E"), colors.HexColor("#4A5568"), colors.HexColor("#38A169")
+_ORDRE_SOURCES = {"RGPD": 0, "AI Act": 1, "CNIL": 2}
 
 
 def _p(texte: str, style) -> Paragraph:
@@ -38,6 +39,33 @@ def _tableau(lignes, largeurs, entete=GRIS):
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F7FAFC")]),
     ]))
     return t
+
+
+def lignes_sources(etat: EtatAudit) -> list[str]:
+    """Annexe B : sources de l'Agent 2 et de l'Agent 3, dédupliquées.
+
+    Un même article d'un même document n'apparaît qu'une fois, avec ses pages regroupées.
+    """
+    toutes = list(etat.base_legale.sources if etat.base_legale else [])
+    if etat.evaluation:
+        toutes += list(etat.evaluation.sources_consultees)
+
+    groupes: dict[tuple, list[int]] = {}
+    for s in toutes:
+        cle = (s.source, s.article, s.titre, s.document)
+        pages = groupes.setdefault(cle, [])
+        if s.page is not None and s.page not in pages:
+            pages.append(s.page)
+
+    cles = sorted(groupes, key=lambda k: _ORDRE_SOURCES.get(k[0], 9))   # tri stable par source
+    lignes = []
+    for source, article, titre, document in cles:
+        pages = sorted(groupes[(source, article, titre, document)])
+        ref = ""
+        if document:
+            ref = f" ({document}" + (f", p. {', '.join(map(str, pages))}" if pages else "") + ")"
+        lignes.append(f"• {source} — {article} : {titre}{ref}")
+    return lignes
 
 
 def generer_pdf(etat: EtatAudit, validateur: str, commentaire: str = "") -> Path:
@@ -59,12 +87,14 @@ def generer_pdf(etat: EtatAudit, validateur: str, commentaire: str = "") -> Path
           _p(f"Généré le {datetime.now():%d/%m/%Y %H:%M} — exécution {etat.id_execution}", centre),
           Spacer(1, 0.6 * cm), _p("Synthèse", h2)]
     synthese = [["Indicateur", "Résultat"],
-                ["Niveau AI Act", ev.niveau_ai_act.replace("_", " ")],
-                ["Critères G29 remplis", f"{ev.total_g29} / 9"],
-                ["AIPD obligatoire", "Oui" if ev.aipd_obligatoire else "Non (recommandée)"],
-                ["Niveau de risque global", ev.niveau_risque_global],
-                ["Transferts hors UE", "Oui" if c.a_transferts_hors_ue else "Non"],
-                ["Données sensibles (art. 9)", "Oui" if c.a_donnees_sensibles else "Non"]]
+                ["Niveau AI Act", ev.niveau_ai_act.replace("_", " ")]]
+    if ev.echeance_ai_act:
+        synthese.append(["Échéance d'application (AI Act)", ev.echeance_ai_act])
+    synthese += [["Critères G29 remplis", f"{ev.total_g29} / 9"],
+                 ["AIPD obligatoire", "Oui" if ev.aipd_obligatoire else "Non (recommandée)"],
+                 ["Niveau de risque global", ev.niveau_risque_global],
+                 ["Transferts hors UE", "Oui" if c.a_transferts_hors_ue else "Non"],
+                 ["Données sensibles (art. 9)", "Oui" if c.a_donnees_sensibles else "Non"]]
     h.append(_tableau([[_p(a, corps), _p(b, corps)] for a, b in synthese], [8 * cm, 9 * cm]))
 
     # Cartographie des risques CNIL
@@ -89,10 +119,11 @@ def generer_pdf(etat: EtatAudit, validateur: str, commentaire: str = "") -> Path
     h.append(_tableau([["Donnée", "Catégorie", "Personnes", "Conservation"]] +
                       [[_p(d.nom, petit), d.categorie, _p(d.personnes_concernees, petit), _p(d.duree_conservation, petit)]
                        for d in c.donnees], [5 * cm, 3.5 * cm, 5 * cm, 3.5 * cm]))
-    if etat.base_legale and etat.base_legale.sources:
+    sources = lignes_sources(etat)
+    if sources:
         h.append(_p("Annexe B — Sources réglementaires consultées (RAG)", h2))
-        for s in etat.base_legale.sources:
-            h.append(_p(f"• {s.source} — {s.article} : {s.titre}" + (f" ({s.document}, p. {s.page})" if getattr(s, "document", None) and s.page else (f" ({s.document})" if getattr(s, "document", None) else "")), petit))
+        for ligne in sources:
+            h.append(_p(ligne, petit))
     h.append(_p("Annexe C — Boucle de réflexion (critique déterministe)", h2))
     for i, cr in enumerate(etat.critiques, 1):
         h.append(_p(f"Version {i} : {len(cr.erreurs_deterministes)} erreur(s). "
