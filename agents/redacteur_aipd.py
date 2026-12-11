@@ -7,23 +7,57 @@ Modèle : GRAND (rédaction, raisonnement).
 import config
 from core.llm import appeler_json
 from schemas.audit import AIPD, SECTIONS_AIPD, EtatAudit, SectionAIPD
-from rag.search import formater_extraits, rechercher
+from rag.search import articles_connus, formater_extraits, rechercher
 
 LIBELLES_NIVEAU = {"interdit": "pratique interdite", "haut_risque": "haut risque",
                    "transparence": "risque limité (obligations de transparence)", "minimal": "risque minimal"}
 LIBELLES_RISQUE = {"acces_illegitime": "Accès illégitime", "modification_non_desiree": "Modification non désirée",
                    "disparition_donnees": "Disparition des données"}
 
+# Objet de chaque article : évite qu'un même article serve à tout justifier
+REFERENCES = {
+    ("RGPD", "5"): "principes (minimisation, conservation)",
+    ("RGPD", "6"): "bases légales du traitement",
+    ("RGPD", "9"): "catégories particulières de données",
+    ("RGPD", "13"): "information des personnes (collecte directe)",
+    ("RGPD", "14"): "information des personnes (collecte indirecte)",
+    ("RGPD", "22"): "décision individuelle automatisée",
+    ("RGPD", "28"): "contrat de sous-traitance",
+    ("RGPD", "32"): "sécurité du traitement",
+    ("RGPD", "35"): "obligation et contenu de l'AIPD (jamais une base légale)",
+    ("RGPD", "36"): "consultation préalable de l'autorité de contrôle",
+    ("RGPD", "44"): "principe général des transferts hors UE",
+    ("RGPD", "46"): "garanties appropriées (clauses contractuelles types)",
+    ("AI Act", "6"): "classification des systèmes à haut risque",
+    ("AI Act", "9"): "système de gestion des risques",
+    ("AI Act", "10"): "données et gouvernance des données",
+    ("AI Act", "11"): "documentation technique",
+    ("AI Act", "12"): "journalisation",
+    ("AI Act", "13"): "transparence envers les déployeurs",
+    ("AI Act", "14"): "contrôle humain",
+    ("AI Act", "15"): "exactitude, robustesse, cybersécurité",
+    ("AI Act", "26"): "obligations des déployeurs",
+}
+
 SYSTEME = f"""Tu es le Rédacteur-AIPD. Tu rédiges une analyse d'impact relative à la protection des données
 (art. 35 RGPD, méthode PIA de la CNIL) complétée par la conformité AI Act.
 Règles strictes :
 - Utilise EXACTEMENT ces titres de sections, dans cet ordre : {SECTIONS_AIPD}.
 - Appuie-toi UNIQUEMENT sur les données fournies (cartographie, base légale, évaluation) et les extraits.
-- Ne modifie AUCUN verdict calculé (niveau AI Act, AIPD obligatoire, niveaux de risque) : reprends-les tels quels.
-- Cite les articles au format « art. 35 RGPD » ou « art. 14 AI Act », uniquement des articles présents dans les extraits.
+- Ne modifie AUCUN verdict calculé (niveau AI Act, AIPD obligatoire, niveaux de risque).
+- Écris les niveaux en français courant : « haut risque », jamais « haut_risque ».
+- Cite les articles au format « art. 35 RGPD » ou « art. 14 AI Act », uniquement des articles présents
+  dans les références autorisées, la base légale ou les extraits, et chacun pour son objet.
+- Si aucun article ne correspond, n'en cite pas.
 - Mentionne les trois risques : accès illégitime, modification non désirée, disparition des données.
 - Pas de texte à compléter, pas de crochets. Ton professionnel et précis.
 - articles_cites : la liste des articles cités, au format « art. N RGPD » ou « art. N AI Act »."""
+
+
+def _references_autorisees() -> str:
+    connus = articles_connus()
+    return "\n".join(f"- art. {num} {source} : {objet}"
+                     for (source, num), objet in REFERENCES.items() if (source, num) in connus)
 
 
 def _brouillon_mock(etat: EtatAudit, imparfait: bool) -> AIPD:
@@ -83,7 +117,8 @@ def executer(etat: EtatAudit) -> dict:
                 + rechercher("méthode PIA quatre parties risques validation", k=2, sources=["CNIL"]))
     donnees = (f"Système : {etat.entree.model_dump_json()}\n\nCartographie :\n{etat.cartographie.model_dump_json(indent=1)}"
                f"\n\nBase légale :\n{etat.base_legale.model_dump_json(indent=1, exclude={'sources'})}"
-               f"\n\nÉvaluation (verdicts à reprendre tels quels) :\n{etat.evaluation.model_dump_json(indent=1)}"
+               f"\n\nÉvaluation (verdicts à reprendre) :\n{etat.evaluation.model_dump_json(indent=1)}"
+               f"\n\nRéférences autorisées :\n{_references_autorisees()}"
                f"\n\nExtraits :\n{formater_extraits(extraits)}")
 
     revision = etat.iteration > 0 and etat.critiques
@@ -100,4 +135,9 @@ def executer(etat: EtatAudit) -> dict:
                         mock=lambda: _brouillon_mock(etat, imparfait=not revision),
                         etape=f"agent4_redacteur_v{etat.iteration + 1}", id_execution=etat.id_execution,
                         temperature=0.2)
+
+    # Le code garantit le libellé lisible, quel que soit le modèle
+    for section in aipd.sections:
+        section.contenu = section.contenu.replace("haut_risque", "haut risque")
+    aipd.risques_residuels = aipd.risques_residuels.replace("haut_risque", "haut risque")
     return {"aipd": aipd, "iteration": etat.iteration + 1}

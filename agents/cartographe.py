@@ -22,6 +22,7 @@ from typing import Any
 import config
 from agents import heuristiques as h
 from core.llm import appeler_json
+from agents.preuves import exiger_preuves
 
 from schemas.audit import (
     Acteur,
@@ -785,6 +786,15 @@ def _garde_fous(
             "acteurs": acteurs,
         }
     )
+
+    if description is not None:
+        cartographie = exiger_preuves(
+            cartographie, description,
+            decisions=_detecter_decisions(texte),
+            echelle=_detecter_grande_echelle(texte),
+            vulnerables=_detecter_personnes_vulnerables(texte),
+            supervision_citee=_detecter_supervision(texte).presente == "oui",
+        )
 
     return Cartographie.model_validate(
         cartographie.model_dump()

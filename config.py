@@ -1,4 +1,3 @@
-
 """Configuration centrale du projet."""
 import os
 from pathlib import Path
@@ -43,15 +42,19 @@ LLM_MODE = os.getenv(
 # Modèles
 if LLM_PROVIDER == "gemini":
     MODELE_DEFAUT = "gemini-3.8-flash"
+    SECOURS_DEFAUT = "gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
 else:
     MODELE_DEFAUT = "llama-3.3-70b-versatile"
+    SECOURS_DEFAUT = "llama-3.1-8b-instant"
 
-MODELE_PETIT = os.getenv("MODELE_PETIT", MODELE_DEFAUT)
+MODELE_PETIT = os.getenv("MODELE_PETIT") or MODELE_DEFAUT
 MODELE_GRAND = (
     os.getenv("LLM_MODEL")
     or os.getenv("MODELE_GRAND")
     or MODELE_DEFAUT
 )
+# Modèles essayés dans l'ordre si le modèle demandé reste indisponible
+MODELE_SECOURS = os.getenv("MODELE_SECOURS", "").strip() or SECOURS_DEFAUT
 
 RAG_BACKEND = os.getenv("RAG_BACKEND", "auto").strip().lower()
 TOP_K_RAG = int(os.getenv("TOP_K_RAG", "4"))

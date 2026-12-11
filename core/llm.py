@@ -1,14 +1,18 @@
-
 """Appels LLM avec sortie structurée validée par Pydantic.
 
 Fournisseurs pris en charge :
 - Gemini : SDK google-genai
 - Groq : SDK groq
 - Mock : fonctionnement simulé pour les tests hors ligne
+
+Erreurs temporaires (429, 500, 502, 503, 504, réseau) : 3 essais par modèle
+(attentes de 3 puis 8 s), puis passage au modèle suivant de
+config.MODELE_SECOURS (liste séparée par des virgules).
 """
 from __future__ import annotations
 
 import json
+import time
 from typing import Callable, TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -17,6 +21,14 @@ import config
 from core.tracing import Chrono, tracer
 
 T = TypeVar("T", bound=BaseModel)
+
+ATTENTES = (3, 8)
+CODES_TEMPORAIRES = {429, 500, 502, 503, 504}
+ERREURS_RESEAU = {
+    "ConnectError", "ConnectTimeout", "ReadError", "ReadTimeout",
+    "WriteTimeout", "PoolTimeout", "RemoteProtocolError",
+    "APIConnectionError", "APITimeoutError",
+}
 
 _groq_client = None
 _gemini_client = None
@@ -51,6 +63,79 @@ def _gemini():
 def _tokens_gemini(response):
     usage = getattr(response, "usage_metadata", None)
     return getattr(usage, "total_token_count", 0) or 0
+
+
+def _est_temporaire(erreur: Exception) -> bool:
+    # google-genai expose .code, groq expose .status_code
+    code = getattr(erreur, "code", None) or getattr(erreur, "status_code", None)
+    if code in CODES_TEMPORAIRES:
+        return True
+    if isinstance(erreur, (ConnectionError, TimeoutError)):
+        return True
+    return type(erreur).__name__ in ERREURS_RESEAU
+
+
+def _compatible_response_schema(noeud) -> bool:
+    """False si le schéma contient une construction refusée par response_schema
+    (enum non textuel comme Literal[0, 1], ou dictionnaire libre)."""
+    if isinstance(noeud, dict):
+        valeurs = noeud.get("enum", [])
+        if "const" in noeud:
+            valeurs = [*valeurs, noeud["const"]]
+        if any(not isinstance(v, str) for v in valeurs if v is not None):
+            return False
+        if noeud.get("additionalProperties") not in (None, False):
+            return False
+        return all(_compatible_response_schema(v) for v in noeud.values())
+    if isinstance(noeud, list):
+        return all(_compatible_response_schema(v) for v in noeud)
+    return True
+
+
+def _avec_reessais(requete: Callable, modele: str, etape: str, id_execution: str):
+    """Exécute requete(modele). Renvoie (réponse, modèle réellement utilisé)."""
+    modeles = [modele]
+    for nom in config.MODELE_SECOURS.split(","):
+        if nom.strip() and nom.strip() not in modeles:
+            modeles.append(nom.strip())
+
+    essais = len(ATTENTES) + 1
+    erreurs = {}
+
+    for rang, m in enumerate(modeles):
+        if rang:
+            print(f"[{etape}] bascule sur le modèle de secours {m}", flush=True)
+
+        for essai in range(essais):
+            try:
+                return requete(m), m
+            except Exception as e:
+                tracer(
+                    id_execution, etape, m,
+                    {"essai": essai + 1},
+                    str(e)[:500], 0, 0, "erreur_api"
+                )
+                erreurs[m] = str(e)[:150]
+
+                if not _est_temporaire(e):
+                    # Erreur sur le modèle principal : à corriger, on arrête.
+                    if rang == 0:
+                        raise
+                    # Secours inconnu ou refusé : on passe au suivant.
+                    print(f"[{etape}] {m} inutilisable : {erreurs[m]}", flush=True)
+                    break
+
+                if essai < len(ATTENTES):
+                    print(
+                        f"[{etape}] {m} indisponible, nouvel essai "
+                        f"dans {ATTENTES[essai]} s ({essai + 2}/{essais})",
+                        flush=True,
+                    )
+                    time.sleep(ATTENTES[essai])
+
+    raise RuntimeError(
+        f"[{etape}] aucun modèle disponible : {erreurs}"
+    )
 
 
 def appeler_json(
@@ -94,11 +179,14 @@ def appeler_json(
 
         for tentative in range(config.MAX_REESSAIS_JSON + 1):
             with Chrono() as c:
-                rep = _groq().chat.completions.create(
-                    model=modele,
-                    messages=messages,
-                    temperature=temperature,
-                    response_format={"type": "json_object"},
+                rep, utilise = _avec_reessais(
+                    lambda m: _groq().chat.completions.create(
+                        model=m,
+                        messages=messages,
+                        temperature=temperature,
+                        response_format={"type": "json_object"},
+                    ),
+                    modele, etape, id_execution,
                 )
 
             brut = rep.choices[0].message.content or ""
@@ -108,7 +196,7 @@ def appeler_json(
                 objet = schema.model_validate_json(brut)
 
                 tracer(
-                    id_execution, etape, modele,
+                    id_execution, etape, utilise,
                     {"utilisateur": utilisateur[:2000]},
                     objet, tokens, c.duree
                 )
@@ -118,7 +206,7 @@ def appeler_json(
                 derniere_erreur = str(e)
 
                 tracer(
-                    id_execution, etape, modele,
+                    id_execution, etape, utilise,
                     {"tentative": tentative},
                     brut, tokens, c.duree, "json_invalide"
                 )
@@ -146,6 +234,14 @@ def appeler_json(
         derniere_erreur = ""
         historique = ""
 
+        # Le schéma est toujours donné dans le prompt et validé par Pydantic.
+        options = {
+            "temperature": temperature,
+            "response_mime_type": "application/json",
+        }
+        if _compatible_response_schema(schema.model_json_schema()):
+            options["response_schema"] = schema
+
         for tentative in range(config.MAX_REESSAIS_JSON + 1):
             prompt = (
                 systeme
@@ -158,14 +254,13 @@ def appeler_json(
             )
 
             with Chrono() as c:
-                rep = _gemini().models.generate_content(
-                    model=modele,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        temperature=temperature,
-                        response_mime_type="application/json",
-                        response_schema=schema,
+                rep, utilise = _avec_reessais(
+                    lambda m: _gemini().models.generate_content(
+                        model=m,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(**options),
                     ),
+                    modele, etape, id_execution,
                 )
 
             brut = rep.text or ""
@@ -178,17 +273,18 @@ def appeler_json(
                 objet = schema.model_validate_json(brut)
 
                 tracer(
-                    id_execution, etape, modele,
+                    id_execution, etape, utilise,
                     {"utilisateur": utilisateur[:2000]},
                     objet, tokens, c.duree
                 )
                 return objet
 
-            except ValidationError as e:
+            # ValueError couvre ValidationError et la réponse vide
+            except ValueError as e:
                 derniere_erreur = str(e)
 
                 tracer(
-                    id_execution, etape, modele,
+                    id_execution, etape, utilise,
                     {"tentative": tentative},
                     brut, tokens, c.duree, "json_invalide"
                 )
@@ -226,13 +322,16 @@ def appeler_texte(
 
     if config.LLM_PROVIDER == "groq":
         with Chrono() as c:
-            rep = _groq().chat.completions.create(
-                model=modele,
-                temperature=0.0,
-                messages=[
-                    {"role": "system", "content": systeme},
-                    {"role": "user", "content": utilisateur},
-                ],
+            rep, utilise = _avec_reessais(
+                lambda m: _groq().chat.completions.create(
+                    model=m,
+                    temperature=0.0,
+                    messages=[
+                        {"role": "system", "content": systeme},
+                        {"role": "user", "content": utilisateur},
+                    ],
+                ),
+                modele, etape, id_execution,
             )
 
         sortie = rep.choices[0].message.content or ""
@@ -242,12 +341,13 @@ def appeler_texte(
         from google.genai import types
 
         with Chrono() as c:
-            rep = _gemini().models.generate_content(
-                model=modele,
-                contents=systeme + "\n\n" + utilisateur,
-                config=types.GenerateContentConfig(
-                    temperature=0.0
+            rep, utilise = _avec_reessais(
+                lambda m: _gemini().models.generate_content(
+                    model=m,
+                    contents=systeme + "\n\n" + utilisateur,
+                    config=types.GenerateContentConfig(temperature=0.0),
                 ),
+                modele, etape, id_execution,
             )
 
         sortie = rep.text or ""
@@ -259,7 +359,7 @@ def appeler_texte(
         )
 
     tracer(
-        id_execution, etape, modele,
+        id_execution, etape, utilise,
         utilisateur[:2000], sortie, tokens, c.duree
     )
 

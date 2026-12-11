@@ -3,10 +3,11 @@
 1) Vérifications déterministes (bloc VERT, zéro token) :
    - sections obligatoires présentes ;
    - chaque article cité existe dans le corpus réglementaire (regex + référentiel) ;
+   - l'art. 35 RGPD n'est pas présenté comme base légale ;
    - cohérence avec les verdicts calculés par l'Agent 3 ;
    - les 3 risques CNIL sont traités ; transferts hors UE mentionnés si présents ;
    - aucun texte à compléter.
-2) En mode Groq, remarques qualitatives d'un LLM critique (optionnelles).
+2) Avec un vrai LLM, remarques qualitatives d'un LLM critique (optionnelles).
 """
 import re
 
@@ -21,6 +22,9 @@ _REF_APRES = re.compile(r"\bart(?:icle)?s?\.?\s*(\d+)[^\n()]{0,25}?\b(RGPD|AI Ac
 # « (AI Act, art. 9) » — mais pas « RGPD, art. 14 AI Act » (le numéro appartient alors à la source qui suit)
 _REF_AVANT = re.compile(r"\b(RGPD|AI Act)[ \t]*,[ \t]*art(?:icle)?s?\.?[ \t]*(\d+)(?![\d.]*[ \t]*(?:RGPD|AI Act))", re.I)
 _SOURCE = {"rgpd": "RGPD", "ai act": "AI Act"}
+# Texte normalisé : « le traitement repose sur l'article 35 », « base légale : art. 35 »
+_ART35_BASE = re.compile(
+    r"(?:traitement (?:est )?(?:fonde|repose) sur|base legale)[^\n]{0,90}?\bart(?:icle|\.)?\s*35\b")
 
 
 def extraire_references(texte: str) -> set[tuple[str, str]]:
@@ -37,7 +41,8 @@ def texte_complet(aipd: AIPD) -> str:
 def verifier(aipd: AIPD, etat: EtatAudit) -> list[str]:
     erreurs = []
     texte = texte_complet(aipd)
-    t = norm(texte)
+    # « haut_risque » et « haut risque » sont équivalents
+    t = norm(texte).replace("_", " ")
 
     # 1. Sections obligatoires
     titres = [norm(s.titre) for s in aipd.sections]
@@ -51,6 +56,8 @@ def verifier(aipd: AIPD, etat: EtatAudit) -> list[str]:
     for source, num in sorted(extraire_references(texte)):
         if (source, num) not in connus:
             erreurs.append(f"Article inexistant ou hors corpus : art. {num} {source}. Supprime-le ou remplace-le.")
+    if _ART35_BASE.search(t):
+        erreurs.append("L'art. 35 RGPD concerne l'AIPD, ce n'est pas une base légale : cite l'art. 6 RGPD.")
 
     # 3. Cohérence avec les verdicts calculés
     ev = etat.evaluation
