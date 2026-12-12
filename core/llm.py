@@ -8,6 +8,8 @@ Fournisseurs pris en charge :
 Erreurs temporaires (429, 500, 502, 503, 504, réseau) : 3 essais par modèle
 (attentes de 3 puis 8 s), puis passage au modèle suivant de
 config.MODELE_SECOURS (liste séparée par des virgules).
+Quota JOURNALIER épuisé (429 « per day ») : inutile de réessayer, passage
+immédiat au modèle suivant.
 """
 from __future__ import annotations
 
@@ -75,6 +77,12 @@ def _est_temporaire(erreur: Exception) -> bool:
     return type(erreur).__name__ in ERREURS_RESEAU
 
 
+def _quota_journalier_epuise(erreur: Exception) -> bool:
+    """True si le message indique une limite PAR JOUR (réessayer ne sert à rien)."""
+    texte = str(erreur).lower().replace(" ", "")
+    return "perday" in texte
+
+
 def _compatible_response_schema(noeud) -> bool:
     """False si le schéma contient une construction refusée par response_schema
     (enum non textuel comme Literal[0, 1], ou dictionnaire libre)."""
@@ -123,6 +131,12 @@ def _avec_reessais(requete: Callable, modele: str, etape: str, id_execution: str
                         raise
                     # Secours inconnu ou refusé : on passe au suivant.
                     print(f"[{etape}] {m} inutilisable : {erreurs[m]}", flush=True)
+                    break
+
+                if _quota_journalier_epuise(e):
+                    # Quota du jour atteint : inutile de réessayer ce modèle.
+                    print(f"[{etape}] {m} : quota journalier épuisé, "
+                          f"passage direct au modèle suivant", flush=True)
                     break
 
                 if essai < len(ATTENTES):
