@@ -7,6 +7,8 @@ Principe clé (Chapitres 1 et 2) : le LLM JUGE, le CODE CALCULE.
 - Le code corrige aussi les critères G29 qui se déduisent de la cartographie (fait structuré)
   et trace chaque correction dans `corrections_code`.
 - Le code vérifie que les 3 risques CNIL sont bien distincts.
+- Filet de sécurité : si la description contient explicitement une pratique interdite évidente
+  (notation sociale), le code la retient même si le LLM ne l'a pas signalée (correction tracée).
 
 Limites assumées (à citer dans le rapport / la soutenance) :
 - La classification « haut risque » est prudente : toute détection d'un domaine de l'annexe III
@@ -15,6 +17,8 @@ Limites assumées (à citer dans le rapport / la soutenance) :
 - Le seuil de deux critères G29 (WP248) est un indicateur, pas une règle juridique absolue.
 - La grille de niveau de risque (gravité x vraisemblance) est une convention du projet.
 """
+import re
+
 import config
 from agents import heuristiques as h
 from core.llm import appeler_json
@@ -99,6 +103,29 @@ def calendrier_ai_act(niveau: str, transparence: bool) -> tuple[str, str]:
     return ("Aucune échéance spécifique",
             "Calendrier d'application : aucune échéance spécifique, le système n'est ni interdit, "
             "ni à haut risque, ni soumis à des obligations de transparence.")
+
+
+# Pratiques interdites évidentes (art. 5 AI Act) détectées par le code, en filet de sécurité
+# derrière le LLM. Liste volontairement courte : seuls des termes sans ambiguïté y figurent.
+_MARQUEURS_INTERDITS = (
+    (re.compile(r"notation sociale|score social|scoring social|credit social"),
+     "notation sociale (art. 5 AI Act)"),
+)
+_NEGATION_AVANT = re.compile(r"\b(pas|aucun\w*|sans|jamais|interdit\w*|evite\w*|exclu\w*)\b")
+
+
+def pratique_interdite_evidente(description: str) -> str | None:
+    """Renvoie le libellé d'une pratique interdite explicitement décrite, sinon None.
+
+    Une négation dans les 40 caractères qui précèdent (« aucune notation sociale ») annule la détection.
+    """
+    texte = h.norm(description)
+    for motif, libelle in _MARQUEURS_INTERDITS:
+        for m in motif.finditer(texte):
+            avant = texte[max(0, m.start() - 40):m.start()]
+            if not _NEGATION_AVANT.search(avant):
+                return libelle
+    return None
 
 
 def verifier_risques(prop: PropositionRisque) -> None:
@@ -204,6 +231,12 @@ def appliquer_regles(prop: PropositionRisque, etat: EtatAudit,
         for k in LIBELLES_G29 if getattr(avant, k) == 0 and getattr(crit, k) == 1
     ]
     prop = prop.model_copy(update={"criteres_g29": crit})
+
+    # 1 bis) Filet de sécurité : pratique interdite évidente non signalée par le LLM.
+    interdite = pratique_interdite_evidente(etat.entree.description)
+    if interdite and not prop.pratique_interdite:
+        prop = prop.model_copy(update={"pratique_interdite": True})
+        corrections.append(f"Pratique interdite retenue par le code d'après la description : {interdite}")
 
     # 2) Niveau AI Act (classification prudente : dérogations de l'art. 6(3) non évaluées)
     if prop.pratique_interdite:
