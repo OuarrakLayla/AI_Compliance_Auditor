@@ -1,168 +1,454 @@
-# AI Compliance Auditor 
+# 🤖 AI Compliance Auditor
 
-Système multi-agents qui analyse la conformité d'un système d'intelligence artificielle au **RGPD**, à l'**AI Act** (règlement (UE) 2024/1689) et aux recommandations de la **CNIL**, puis rédige un dossier d'analyse d'impact (AIPD) **soumis à une validation humaine** avant toute génération du rapport PDF.
+**Système multi-agents d'audit de conformité réglementaire des systèmes d'intelligence artificielle**
 
-> Projet du Master Intelligence Artificielle — Faculté des Sciences Ben M'Sik, Université Hassan II de Casablanca.
-> Module « Systèmes agentiques », encadré par Pr. CHEMLAL Yman.
-> Réalisé par OUTIGHLI Sanae et OUARRAK Layla.
+AI Compliance Auditor est une application intelligente qui analyse la conformité réglementaire d'un système d'intelligence artificielle au regard du **RGPD**, de l'**AI Act (Règlement européen 2024/1689)** et des recommandations de la **CNIL**.
 
-L'outil aide à l'analyse ; il **ne remplace ni un DPO, ni un juriste, ni une autorité de contrôle**.
+À partir d'une description du système IA, l'application mobilise plusieurs agents spécialisés pour cartographier les flux de données, examiner les bases légales, évaluer les risques et rédiger un dossier d'analyse d'impact relative à la protection des données (AIPD).
+
+Le rapport PDF final est soumis à une **validation humaine obligatoire** avant sa génération.
+
+> 🎓 **Projet académique — Master Intelligence Artificielle**  
+> Faculté des Sciences Ben M'Sik — Université Hassan II de Casablanca  
+> Module : Systèmes agentiques  
+> Encadré par : Pr. CHEMLAL Yman  
+> Réalisé par : **OUTIGHLI Sanae et OUARRAK Layla**
+
+> ⚠️ **Avertissement :** cet outil constitue une aide à l'analyse de conformité. Il ne remplace ni un DPO, ni un juriste, ni une autorité de contrôle.
 
 ---
 
-## Principe : « le LLM propose, le code décide »
+## 📌 1. Objectifs du projet
 
-Le modèle de langage extrait et propose ; les décisions réglementaires sont prises par des règles déterministes testées (niveau AI Act, obligation d'AIPD, grille de risque CNIL, calendrier). Chaque sortie est validée par un schéma Pydantic, et un agent critique vérifie la cohérence avant la rédaction finale.
+Le projet vise à automatiser une partie de l'analyse de conformité réglementaire des systèmes d'intelligence artificielle grâce à une architecture multi-agents.
 
-## Architecture
+Les objectifs principaux sont :
 
+- Analyser la description d'un système IA en langage naturel.
+- Identifier les données personnelles et les flux de traitement.
+- Examiner les bases légales associées aux finalités.
+- Identifier les obligations réglementaires applicables.
+- Évaluer les risques liés au système IA.
+- Déterminer les besoins en analyse d'impact (AIPD).
+- Produire un dossier structuré avec des recommandations.
+- Garantir une validation humaine avant la génération du rapport final.
+
+## 🧠 2. Principe fondamental
+
+### « Le LLM propose, le code décide »
+
+Le projet combine les capacités des modèles de langage avec des règles déterministes afin de limiter les erreurs et les conclusions non justifiées.
+
+- Le LLM intervient pour comprendre, extraire, structurer et proposer des informations.
+- Les règles déterministes vérifient les critères réglementaires définis dans le code.
+- Les schémas Pydantic contrôlent la structure des données échangées.
+- L'agent Critique examine la cohérence des résultats.
+- Un humain examine et valide le dossier avant la production du PDF final.
+
+Les informations inconnues ou insuffisantes doivent rester explicitement signalées comme telles.
+
+---
+
+## 🏗️ 3. Architecture multi-agents
+
+L'application repose sur quatre agents spécialisés, coordonnés par **LangGraph**, ainsi qu'un agent Critique chargé du contrôle de cohérence.
+
+```text
+                 Description du système IA
+                            │
+                            ▼
+                 ┌─────────────────────┐
+                 │ Agent 1             │
+                 │ Cartographe-Flux    │
+                 └─────────────────────┘
+                            │
+                            ▼
+                 ┌─────────────────────┐
+                 │ Agent 2             │
+                 │ Vérificateur-Base-  │
+                 │ Légale              │
+                 │ (RAG)               │
+                 └─────────────────────┘
+                            │
+                            ▼
+                 ┌─────────────────────┐
+                 │ Agent 3             │
+                 │ Évaluateur-Risque   │
+                 └─────────────────────┘
+                            │
+                            ▼
+                 ┌─────────────────────┐
+                 │ Agent 4             │
+                 │ Rédacteur-AIPD      │
+                 └─────────────────────┘
+                            │
+                            ▼
+                 ┌─────────────────────┐
+                 │ Agent Critique      │
+                 │ Contrôle cohérence  │
+                 └─────────────────────┘
+                            │
+                   Boucle de réflexion
+                   si nécessaire et
+                   dans une limite définie
+                            │
+                            ▼
+                 ┌─────────────────────┐
+                 │ Validation humaine  │
+                 │       (HITL)        │
+                 └─────────────────────┘
+                            │
+                    Si validation OK
+                            │
+                            ▼
+                 ┌─────────────────────┐
+                 │ Rapport final PDF   │
+                 └─────────────────────┘
 ```
-Description du système
-        │
-        ▼
-Agent 1  Cartographe-Flux          données, finalités, flux, transferts hors UE
-        ▼
-Agent 2  Vérificateur-Base-Légale  base légale par finalité (RAG : RGPD, AI Act, CNIL)
-        ▼
-Agent 3  Évaluateur-Risque         niveau AI Act, critères G29, AIPD, risques CNIL
-        ▼
-Agent 4  Rédacteur-AIPD  ⇄  Agent Critique   (réflexion, nombre de révisions limité)
-        ▼
-Validation humaine (HITL)  ──►  Rapport PDF
-```
 
-Orchestration : **LangGraph**. Traçabilité : chaque étape est enregistrée en JSON Lines (`traces/`).
+### Description des agents
 
-| Agent | Rôle |
+| Agent | Nom | Responsabilités |
+|---|---|---|
+| Agent 1 | Cartographe-Flux | Identifie les données, les finalités, les acteurs, les flux et les transferts. |
+| Agent 2 | Vérificateur-Base-Légale | Analyse les bases légales et recherche les références réglementaires grâce au RAG. |
+| Agent 3 | Évaluateur-Risque | Évalue les risques, les critères G29, les exigences de l'AI Act et les besoins d'AIPD. |
+| Agent 4 | Rédacteur-AIPD | Rédige le dossier AIPD, les risques résiduels et le plan d'action. |
+| Agent Critique | Contrôle de cohérence | Détecte les contradictions et vérifie la cohérence entre les résultats. |
+
+### Orchestration
+
+Le workflow est géré par **LangGraph**. Chaque étape reçoit les résultats précédents et enrichit l'état partagé du graphe.
+
+Une boucle de réflexion permet de corriger certaines incohérences, dans la limite du nombre de révisions configuré.
+
+La traçabilité des exécutions est assurée par des fichiers JSON Lines (`.jsonl`) dans le dossier `traces/`.
+
+---
+
+## ✨ 4. Fonctionnalités principales
+
+### Analyse réglementaire
+
+- Analyse d'un système IA décrit en langage naturel.
+- Identification des traitements et des données personnelles.
+- Examen des bases légales.
+- Recherche de références réglementaires avec RAG.
+- Évaluation des risques.
+- Analyse des obligations pertinentes du RGPD et de l'AI Act.
+- Identification des informations manquantes.
+
+### Garde-fous et contrôle
+
+- Règles déterministes pour certaines décisions réglementaires.
+- Détection de pratiques interdites évidentes, notamment la notation sociale.
+- Contrôle des structures de sortie avec Pydantic.
+- Vérification de cohérence par l'agent Critique.
+- Prise en compte explicite des informations non établies.
+
+### Interface web
+
+L'application propose notamment :
+
+- Un tableau de bord.
+- Un assistant d'analyse.
+- Un formulaire de création d'audit.
+- Un historique des audits.
+- Une page détaillée des résultats.
+- Une interface de validation humaine.
+- Un accès au rapport PDF après validation.
+
+### Validation humaine (HITL)
+
+La validation humaine constitue une étape obligatoire du processus.
+
+Le système distingue trois statuts :
+
+- `en_attente` : audit en attente de décision.
+- `valide` : audit accepté par le validateur.
+- `rejete` : audit refusé.
+
+Le téléchargement du rapport PDF final est protégé : une requête est refusée avec le code HTTP `403` tant que l'audit n'a pas été validé.
+
+### Traçabilité
+
+Les traces permettent de conserver, selon les données enregistrées :
+
+- L'étape exécutée.
+- Le composant ou modèle utilisé.
+- La durée d'exécution.
+- Les tokens consommés.
+- Les entrées et sorties des agents.
+- Le statut de chaque étape.
+
+---
+
+## 🛠️ 5. Technologies utilisées
+
+| Domaine | Technologies |
 |---|---|
-| Agent 1 — Cartographe-Flux | Extrait les données traitées, les finalités, les flux et les transferts. |
-| Agent 2 — Vérificateur-Base-Légale | Identifie la base légale de chaque finalité avec des sources citées (RAG). |
-| Agent 3 — Évaluateur-Risque | Classe le système (interdit, haut risque, transparence, minimal), applique les critères G29 et la grille de risque CNIL. |
-| Agent 4 — Rédacteur-AIPD | Rédige l'AIPD en six sections, avec risques résiduels et plan d'action. |
-| Agent Critique | Contrôle de cohérence déterministe entre les agents ; relance la rédaction si besoin. |
+| Langage | Python |
+| Interface web | Flask, HTML, CSS, JavaScript |
+| Orchestration multi-agents | LangGraph |
+| Modèles de langage | Gemini / Groq selon configuration |
+| Validation des données | Pydantic |
+| RAG | BM25, FastEmbed, base vectorielle selon configuration |
+| Génération PDF | ReportLab |
+| Tests | Pytest |
+| Traçabilité | JSON / JSONL |
+| Gestion de configuration | Variables d'environnement (`.env`) |
 
-## Fonctionnalités
+---
 
-- Analyse complète d'un système d'IA décrit en langage naturel.
-- Garde-fous déterministes, dont un filet de sécurité pour les pratiques interdites évidentes (notation sociale).
-- Prise en compte explicite de l'information manquante : les critères non établis ne sont jamais présentés comme acquis.
-- Interface web : accueil, assistant, nouvel audit, historique, dossier détaillé.
-- Validation humaine obligatoire : le PDF est refusé (403) tant que l'audit n'est pas validé.
-- Rapport PDF et traces d'exécution (durée, tokens, entrée et sortie de chaque étape).
-- Évaluation sur 6 cas de référence, sans et avec réflexion.
-- Mode simulé (mock) hors ligne pour les tests et la démonstration, sans consommer de quota.
+## 📁 6. Structure du projet
 
-## Installation
+```text
+AI_Compliance_Auditor/
+│
+├── agents/
+│   ├── cartographe.py
+│   ├── verificateur_base_legale.py
+│   ├── evaluateur_risque.py
+│   ├── redacteur_aipd.py
+│   └── critique.py
+│
+├── orchestration/
+│   └── graph.py
+│
+├── rag/
+│   └── ...
+│
+├── schemas/
+│   └── ...
+│
+├── core/
+│   └── ...
+│
+├── interface/
+│   ├── app.py
+│   ├── templates/
+│   └── static/
+│
+├── reports/
+│   └── ...
+│
+├── evaluation/
+│   └── ...
+│
+├── documents/
+│   └── ...
+│
+├── cas/
+│   └── ...
+│
+├── tests/
+│   └── ...
+│
+├── traces/
+│   └── ...
+│
+├── docs/
+│   └── ...
+│
+├── config.py
+├── requirements.txt
+├── .env.example
+├── .gitignore
+└── README.md
+```
 
-Prérequis : Python 3.11 ou plus récent.
+---
+
+## ⚙️ 7. Installation
+
+### Prérequis
+
+- Python 3.11 ou version ultérieure.
+- Git.
+- Un environnement virtuel Python.
+- Une clé API Gemini ou Groq pour utiliser le mode réel.
+
+### Étape 1 — Cloner le dépôt
 
 ```powershell
-git clone <url-du-depot>
-cd AI_Compliance_Auditor_final
+git clone <URL_DU_DEPOT>
+cd AI_Compliance_Auditor
+```
+
+### Étape 2 — Créer un environnement virtuel
+
+```powershell
 python -m venv .venv
+```
+
+### Étape 3 — Activer l'environnement
+
+```powershell
 .venv\Scripts\activate
-pip install -r requirements.txt
+```
+
+### Étape 4 — Installer les dépendances
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+### Étape 5 — Configurer les variables d'environnement
+
+```powershell
 copy .env.example .env
 ```
 
-Renseignez ensuite votre clé dans le fichier `.env` (voir la section suivante). Sans clé, l'application démarre en **mode simulé**.
+Renseigner ensuite les variables nécessaires dans `.env`, sans partager les clés API publiquement.
 
-## Configuration (`.env`)
+---
 
-| Variable | Rôle | Défaut |
+## 🔐 8. Configuration
+
+Le projet utilise des variables d'environnement pour configurer les modèles, le RAG et le comportement du système.
+
+| Variable | Description | Valeur par défaut |
 |---|---|---|
-| `LLM_PROVIDER` | `gemini` ou `groq` | `gemini` |
-| `LLM_API_KEY` (ou `GEMINI_API_KEY` / `GROQ_API_KEY`) | Clé de l'API du fournisseur | vide (mode simulé) |
-| `LLM_MODEL`, `MODELE_PETIT` | Modèles utilisés | selon le fournisseur |
-| `MODELE_SECOURS` | Modèle de repli en cas d'erreur 503 ou de quota | vide |
-| `LLM_MODE` | Pour forcer `mock` | auto |
-| `RAG_BACKEND` | `auto`, `vectoriel` ou `bm25` | `auto` |
-| `TOP_K_RAG` | Nombre d'extraits réglementaires récupérés | `4` |
-| `MAX_ITERATIONS_REFLEXION` | Révisions maximales de l'AIPD | `2` |
-| `MAX_REESSAIS_JSON` | Nouvelles tentatives si le JSON du LLM est invalide | `2` |
+| `LLM_PROVIDER` | Fournisseur du modèle : Gemini ou Groq | `gemini` |
+| `LLM_API_KEY` | Clé API générique | Vide |
+| `GEMINI_API_KEY` | Clé API Gemini | Vide |
+| `GROQ_API_KEY` | Clé API Groq | Vide |
+| `LLM_MODEL` | Modèle principal | Selon fournisseur |
+| `MODELE_PETIT` | Modèle utilisé pour certaines tâches | Selon fournisseur |
+| `MODELE_SECOURS` | Modèles de repli | Selon fournisseur |
+| `LLM_MODE` | Mode `mock` ou réel | Automatique |
+| `RAG_BACKEND` | Backend de recherche : `auto`, `vectoriel` ou `bm25` | `auto` |
+| `TOP_K_RAG` | Nombre de passages récupérés | `4` |
+| `MAX_ITERATIONS_REFLEXION` | Nombre maximal de révisions | `2` |
+| `MAX_REESSAIS_JSON` | Nombre de nouvelles tentatives JSON | `2` |
 
-Le fichier `.env` contient des secrets : **ne le versionnez jamais** (il est dans `.gitignore`, ainsi que `traces/`).
+**Sécurité :** le fichier `.env` contient des informations confidentielles. Il ne doit jamais être publié sur GitHub. Le fichier `.gitignore` doit exclure `.env`, les clés, les traces sensibles et les fichiers temporaires.
 
-## Utilisation
+---
 
-Interface web :
+## 🚀 9. Lancement de l'application
+
+### Mode réel
+
+Après avoir configuré une clé API valide :
 
 ```powershell
 python -m interface.app
 ```
 
-Ouvrez http://127.0.0.1:5000.
+Ouvrir ensuite le navigateur à l'adresse :
 
-| Page | Contenu |
-|---|---|
-| `/` | Accueil : compteurs et derniers audits |
-| `/assistant` | Exemples, saisie, résultat et trace des agents sur une seule page |
-| `/nouveau` | Formulaire structuré de description du système |
-| `/audits` | Historique avec filtre par statut et recherche |
-| `/audit/<id>` | Résultats détaillés de chaque agent et revue humaine |
-| `/audit/<id>/pdf` | Rapport PDF (uniquement si l'audit est validé) |
+http://127.0.0.1:5000
 
-Pour tester sans appel au modèle (aucun quota consommé) :
+### Mode simulé (Mock)
+
+Pour tester l'application sans appeler un modèle externe et sans consommer de quota API :
 
 ```powershell
-$env:LLM_MODE="mock"; python -m interface.app
+$env:LLM_MODE="mock"
+python -m interface.app
 ```
 
-Base vectorielle (facultatif, sinon repli automatique sur BM25) :
+Le mode mock permet de tester les parcours de démonstration et les fonctionnalités compatibles avec les réponses simulées.
+
+**Important :** les résultats simulés ne constituent pas des analyses réglementaires réelles.
+
+### Construction de l'index vectoriel (facultatif)
+
+Si le backend vectoriel est utilisé :
 
 ```powershell
 python -m rag.build_local_vector_db
 ```
 
-## Tests et évaluation
+En cas d'indisponibilité de la recherche vectorielle, le projet peut utiliser BM25 selon sa configuration et ses mécanismes de repli.
+
+---
+
+## 🧪 10. Tests et évaluation
+
+### Exécuter les tests automatisés
 
 ```powershell
 python -m pytest -q
 ```
 
-Les tests s'exécutent en mode simulé : ils n'appellent pas le modèle et ne consomment pas de quota.
+Les tests vérifient notamment les agents, les règles déterministes, la robustesse, les schémas et certaines fonctionnalités de l'application.
 
-Évaluation sur les 6 cas de référence (appelle le vrai modèle, donc consomme du quota) :
+### Évaluation des cas de référence
 
 ```powershell
 python -m evaluation.run_eval
 ```
 
-Le résultat est écrit dans `reports/output/evaluation.md`. Il compare le niveau AI Act et l'AIPD obtenus à ceux attendus, et note la qualité sur cinq critères, sans puis avec réflexion. Les résultats varient d'une exécution à l'autre : ils sont indicatifs.
+Le script compare les résultats produits avec les résultats attendus sur six cas de référence, avec et sans réflexion selon la configuration de l'évaluation.
 
-## Structure du projet
+Le rapport est enregistré dans :
 
-```
-agents/          agents 1 à 4, critique, règles déterministes
-orchestration/   graphe LangGraph
-rag/             corpus, indexation, recherche (Chroma + FastEmbed, repli BM25)
-schemas/         contrats Pydantic entre les agents
-core/            client LLM (réessais, repli, mock) et traçabilité
-reports/         file de revue humaine, génération du PDF
-interface/       application Flask (routes et templates)
-evaluation/      cas de test et script d'évaluation
-documents/       textes réglementaires (RGPD, AI Act, CNIL) et compléments
-tests/           tests unitaires et d'interface
-cas/             exemple d'auto-évaluation
-docs/            documentation d'architecture
+```text
+reports/output/evaluation.md
 ```
 
-## Limites connues
+⚠️ L'évaluation en mode réel peut consommer du quota API. Les résultats peuvent varier selon le modèle et les conditions d'exécution.
 
-- Le modèle peut se tromper : tout dossier doit être relu et validé par un humain (DPO ou juriste).
-- Le quota gratuit de l'API Gemini limite le nombre d'audits par jour.
-- Le mode simulé sert uniquement aux tests et à la démonstration ; ses résultats ne sont pas des résultats finaux.
-- Le calendrier de l'AI Act (règlement (UE) 2026/1744) doit être revérifié sur EUR-Lex avant toute utilisation officielle.
-- `documents/complements/methode_pia_g29.md` est un résumé de travail à remplacer par les documents officiels de la CNIL (PIA) et du WP248.
-- L'audit s'exécute en un seul appel : l'interface n'affiche pas de progression en temps réel.
+---
 
-## Sources réglementaires
+## 📜 11. Références réglementaires
 
-- Règlement (UE) 2016/679 (RGPD)
-- Règlement (UE) 2024/1689 (AI Act) et son annexe III
-- Fiches et guides de la CNIL sur l'IA et l'analyse d'impact (AIPD/PIA)
-- Lignes directrices WP248 du G29 (critères de l'AIPD)
+Le projet s'appuie notamment sur les textes et ressources suivants :
 
-## Auteures
+- **RGPD** — Règlement (UE) 2016/679 relatif à la protection des données personnelles.
+- **AI Act** — Règlement (UE) 2024/1689 établissant des règles harmonisées concernant l'intelligence artificielle.
+- **CNIL** — Guides et recommandations sur l'intelligence artificielle et les analyses d'impact.
+- **G29 / WP248** — Lignes directrices concernant l'analyse d'impact relative à la protection des données.
 
-OUTIGHLI Sanae et OUARRAK Layla — Master Intelligence Artificielle, Université Hassan II de Casablanca.
+Les références et leur applicabilité doivent être vérifiées dans les sources officielles avant toute utilisation professionnelle ou juridique.
+
+---
+
+## ⚠️ 12. Limites connues
+
+- Les modèles de langage peuvent produire des erreurs ou des informations inexactes.
+- Les résultats dépendent de la qualité de la description fournie.
+- Les informations manquantes peuvent limiter la précision de l'analyse.
+- Les quotas des fournisseurs d'API peuvent limiter les audits en mode réel.
+- Le mode mock est réservé aux tests et aux démonstrations.
+- La recherche vectorielle dépend de la disponibilité et de l'initialisation de ses composants.
+- Les calendriers d'application et les évolutions réglementaires doivent être vérifiés sur les sources officielles.
+- L'application ne remplace pas une expertise juridique.
+- L'analyse doit être relue et validée par une personne compétente.
+
+---
+
+## 🔭 13. Perspectives d'amélioration
+
+Plusieurs évolutions peuvent être envisagées :
+
+- Enrichissement du corpus réglementaire avec les documents officiels.
+- Amélioration de la qualité des citations et des preuves réglementaires.
+- Extension des cas de référence pour l'évaluation.
+- Amélioration de la robustesse des agents.
+- Ajout d'une visualisation plus détaillée des flux de données.
+- Amélioration de l'expérience utilisateur.
+- Renforcement de la sécurité et de la gestion des accès.
+- Suivi plus détaillé de l'exécution des agents.
+
+---
+
+## 👩‍💻 14. Équipe du projet
+
+**OUTIGHLI Sanae**  
+**OUARRAK Layla**
+
+Master Intelligence Artificielle  
+Faculté des Sciences Ben M'Sik  
+Université Hassan II de Casablanca
+
+Encadrant : **Pr. CHEMLAL Yman**
+
+---
+
+<p align="center">
+  <strong>AI Compliance Auditor</strong><br>
+  Multi-Agent AI System for Regulatory Compliance Analysis
+</p>
