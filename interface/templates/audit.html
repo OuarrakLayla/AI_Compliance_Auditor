@@ -1,66 +1,400 @@
 {% extends "base.html" %}
 {% block titre %}Audit {{ id_exec }}{% endblock %}
+{% block classe_main %}large{% endblock %}
 {% block contenu %}
 {% set ev = etat.evaluation %}{% set c = etat.cartographie %}
-<h1 style="font-size:1.4rem">{{ etat.entree.nom }}
-  <span class="badge b-{{ item.statut }}">{{ item.statut.replace('_',' ') }}</span></h1>
-<p class="muted">Exécution {{ id_exec }} · {{ nb_traces }} étapes tracées · {{ tokens }} tokens · {{ etat.iteration }} version(s) de l'AIPD</p>
 
-<div class="kpis">
-  <div class="kpi"><div class="muted">Niveau AI Act</div><div class="v"><span class="badge b-{{ ev.niveau_ai_act }}">{{ ev.niveau_ai_act.replace('_',' ') }}</span></div></div>
-  <div class="kpi"><div class="muted">Critères G29</div><div class="v">{{ ev.total_g29 }} / 9</div></div>
-  <div class="kpi"><div class="muted">AIPD obligatoire</div><div class="v">{{ 'Oui' if ev.aipd_obligatoire else 'Non' }}</div></div>
-  <div class="kpi"><div class="muted">Risque global</div><div class="v"><span class="badge b-{{ ev.niveau_risque_global|replace('é','e') }}">{{ ev.niveau_risque_global }}</span></div></div>
-</div><br>
+<!-- Barre d'outils document (inspirée du flux d'approbation) -->
+<header class="doc-toolbar">
+  <div class="doc-toolbar-left">
+    <a class="btn clair btn-sm" href="{{ url_for('historique') }}">← Historique</a>
+    <div>
+      <div class="doc-title-line">
+        <h1>{{ etat.entree.nom }}</h1>
+        <span class="badge b-{{ item.statut }}">{{ item.statut.replace('_',' ') }}</span>
+      </div>
+      <div class="meta-chips">
+        <span class="meta-chip mono">ID {{ id_exec }}</span>
+        <span class="meta-chip">{{ nb_traces }} étapes tracées</span>
+        <span class="meta-chip">{{ tokens }} tokens</span>
+        <span class="meta-chip">{{ etat.iteration }} version(s) AIPD</span>
+        {% if etat.entree.organisation %}<span class="meta-chip">{{ etat.entree.organisation }}</span>{% endif %}
+        {% if etat.entree.pays_hebergement %}<span class="meta-chip">{{ etat.entree.pays_hebergement }}</span>{% endif %}
+      </div>
+    </div>
+  </div>
+  <div>
+    {% if item.statut == 'valide' %}
+      <a class="btn vert" href="{{ url_for('telecharger_pdf', id_exec=id_exec) }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>Télécharger le PDF</span>
+      </a>
+    {% else %}
+      <span class="pdf-lock" title="Le rapport PDF est débloqué uniquement après validation humaine">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <span>PDF verrouillé (validation requise)</span>
+      </span>
+    {% endif %}
+  </div>
+</header>
 
-<div class="carte llm"><h2>Agent 1 — Cartographe-Flux</h2>
-  <p><b>Finalités :</b> {{ c.finalites|join(' ; ') }}</p>
-  <table><tr><th>Donnée</th><th>Catégorie</th><th>Personnes</th><th>Conservation</th></tr>
-  {% for d in c.donnees %}<tr><td>{{ d.nom }}</td><td>{{ d.categorie }}</td><td>{{ d.personnes_concernees }}</td><td>{{ d.duree_conservation }}</td></tr>{% endfor %}</table>
-  <p><b>Flux :</b></p><ul>{% for f in c.flux %}<li>{{ f.origine }} → {{ f.destination }}{% if f.hors_ue %} <span class="badge b-eleve">hors UE</span>{% endif %}</li>{% endfor %}</ul>
-</div>
+<div class="audit-split">
+  <!-- Colonne gauche : Dossier détaillé des agents & risques -->
+  <div>
+    <section class="kpis" aria-label="Indicateurs clés de l'audit">
+      <div class="kpi total">
+        <div class="muted">Niveau AI Act</div>
+        <div class="v"><span class="badge b-{{ ev.niveau_ai_act }}">{{ ev.niveau_ai_act.replace('_',' ') }}</span></div>
+      </div>
+      <div class="kpi">
+        <div class="muted">Critères G29</div>
+        <div class="v">{{ ev.total_g29 }} / 9</div>
+      </div>
+      <div class="kpi {{ 'att' if ev.aipd_obligatoire else 'ok' }}">
+        <div class="muted">AIPD obligatoire</div>
+        <div class="v">{{ 'Oui' if ev.aipd_obligatoire else 'Non' }}</div>
+      </div>
+      <div class="kpi {{ 'ko' if ev.niveau_risque_global == 'élevé' else ('att' if ev.niveau_risque_global == 'modéré' else 'ok') }}">
+        <div class="muted">Risque global</div>
+        <div class="v"><span class="badge b-{{ ev.niveau_risque_global|replace('é','e') }}">{{ ev.niveau_risque_global }}</span></div>
+      </div>
+    </section>
 
-<div class="carte llm"><h2>Agent 2 — Vérificateur-Base-Légale</h2>
-  <table><tr><th>Finalité</th><th>Base légale</th><th>Conforme</th><th>Points d'attention</th></tr>
-  {% for a in etat.base_legale.analyses %}<tr><td>{{ a.finalite }}</td><td>{{ (a.base_legale or 'non déterminée').replace('_',' ') }}<br><span class="muted">{{ a.articles|join(', ') }}</span></td>
-    <td>{{ '?' if a.conforme is none else ('✔' if a.conforme else '✘') }}</td><td>{{ a.points_attention|join(' ') }}</td></tr>{% endfor %}</table>
-  <p class="muted">Sources RAG : {% for s in etat.base_legale.sources %}{{ s.source }} {{ s.article }}{{ ', ' if not loop.last }}{% endfor %}</p>
-</div>
+    <!-- Agent 1 : Cartographe-Flux -->
+    <section class="carte">
+      <div class="carte-header sep">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="agent-badge" aria-hidden="true">1</span>
+          <h2>Agent 1 — Cartographe-Flux</h2>
+        </div>
+        <span class="muted">{{ c.donnees|length }} donnée(s) · {{ c.flux|length }} flux</span>
+      </div>
+      <p style="margin-top:0"><b>Finalités :</b> {{ c.finalites|join(' ; ') }}</p>
 
-<div class="carte llm"><h2>Agent 3 — Évaluateur-Risque</h2>
-  <p>{{ ev.proposition.justification_ai_act }}</p>
-  <p><b>Obligations :</b></p><ul>{% for o in ev.obligations_ai_act %}<li>{{ o }}</li>{% endfor %}</ul>
-  <p><b>AIPD :</b> {{ ev.motif_aipd }}</p>
-  {% if ev.informations_insuffisantes %}<p><b>Informations insuffisantes pour conclure :</b></p>
-  <ul>{% for i in ev.informations_insuffisantes %}<li>{{ i }}</li>{% endfor %}</ul>{% endif %}
-  <table><tr><th>Risque CNIL</th><th>Gravité</th><th>Vraisemblance</th><th>Niveau</th><th>Mesures</th></tr>
-  {% for r in ev.proposition.risques %}<tr><td>{{ r.type.replace('_',' ') }}</td><td>{{ r.gravite }}/4</td><td>{{ r.vraisemblance }}/4</td>
-    <td><span class="badge b-{{ r.niveau|replace('é','e') }}">{{ r.niveau }}</span></td><td>{{ r.mesures|join(' ; ') }}</td></tr>{% endfor %}</table>
-</div>
+      {% if c.donnees %}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Donnée</th><th>Catégorie</th><th>Personnes</th><th>Conservation</th></tr>
+            </thead>
+            <tbody>
+              {% for d in c.donnees %}
+                <tr>
+                  <td>
+                    <b>{{ d.nom }}</b>
+                    {% if d.sensible %}<span class="badge b-eleve" style="margin-left:5px">sensible art. 9</span>{% endif %}
+                    {% if d.donnee_penale %}<span class="badge b-eleve" style="margin-left:5px">art. 10</span>{% endif %}
+                  </td>
+                  <td>{{ d.categorie.replace('_',' ') }}</td>
+                  <td>{{ d.personnes_concernees }}</td>
+                  <td class="muted">{{ d.duree_conservation }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="muted">Aucune donnée recensée.</p>
+      {% endif %}
 
-<div class="carte outil"><h2>Réflexion — critique déterministe</h2>
-  {% if etat.critiques and not etat.critiques[-1].ok %}<p><span class="badge b-eleve">{{ etat.critiques[-1].erreurs_deterministes|length }} erreur(s) non résolue(s)</span>
-    — à examiner avant de valider.</p>{% endif %}
-  {% for cr in etat.critiques %}<p><b>Version {{ loop.index }} :</b>
-    {% if cr.erreurs_deterministes %}{{ cr.erreurs_deterministes|length }} erreur(s)<ul>{% for e in cr.erreurs_deterministes %}<li>{{ e }}</li>{% endfor %}</ul>
-    {% else %}<span class="badge b-valide">aucune erreur</span>{% endif %}</p>{% endfor %}
-</div>
+      <p style="margin:14px 0 6px"><b>Flux identifiés :</b></p>
+      {% if c.flux %}
+        <ul class="flux-liste">
+          {% for f in c.flux %}
+            <li class="flux-item">
+              <span><b>{{ f.origine }}</b></span>
+              <span class="flux-fleche" aria-hidden="true">→</span>
+              <span>{{ f.destination }}</span>
+              {% if f.hors_ue %}<span class="badge b-eleve">hors UE</span>{% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="muted">Aucun flux identifié.</p>
+      {% endif %}
+    </section>
 
-<div class="carte llm"><h2>Agent 4 — {{ etat.aipd.titre }}</h2>
-  {% for s in etat.aipd.sections %}<details {% if loop.first %}open{% endif %}><summary>{{ s.titre }}</summary><pre>{{ s.contenu }}</pre></details>{% endfor %}
-</div>
+    <!-- Agent 2 : Vérificateur-Base-Légale -->
+    <section class="carte">
+      <div class="carte-header sep">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="agent-badge" aria-hidden="true">2</span>
+          <h2>Agent 2 — Vérificateur-Base-Légale</h2>
+        </div>
+        <span class="muted">{{ etat.base_legale.analyses|length }} finalité(s) · {{ etat.base_legale.sources|length }} source(s) RAG</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Finalité</th><th>Base légale</th><th>Conforme</th><th>Points d'attention</th></tr>
+          </thead>
+          <tbody>
+            {% for a in etat.base_legale.analyses %}
+              <tr>
+                <td><b>{{ a.finalite }}</b></td>
+                <td>
+                  {{ (a.base_legale or 'non déterminée').replace('_',' ') }}
+                  {% if a.articles %}<br><span class="muted">{{ a.articles|join(', ') }}</span>{% endif %}
+                </td>
+                <td>
+                  {% if a.conforme is none %}
+                    <span class="badge b-en_attente">? À vérifier</span>
+                  {% elif a.conforme %}
+                    <span class="badge b-valide">✔ Oui</span>
+                  {% else %}
+                    <span class="badge b-rejete">✘ Non</span>
+                  {% endif %}
+                </td>
+                <td>{{ a.points_attention|join(' ') if a.points_attention else '—' }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if etat.base_legale.sources %}
+        <div class="sources-chips" aria-label="Sources RAG">
+          <span class="muted" style="align-self:center;margin-right:4px">Sources RAG :</span>
+          {% for s in etat.base_legale.sources %}
+            <span class="source-chip">{{ s.source }} {{ s.article }}</span>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </section>
 
-<div class="carte" style="border:2px dashed var(--gris)"><h2>Revue humaine</h2>
-{% if item.statut == 'en_attente' %}
-  <form method="post" action="{{ url_for('decision', id_exec=id_exec) }}">
-    <label>Validateur (DPO / juriste)</label><input name="validateur" required>
-    <label>Commentaire</label><input name="commentaire">
-    <p><button class="vert" name="action" value="valider">Valider et générer le PDF</button>
-       <button class="rouge" name="action" value="rejeter">Rejeter</button></p>
-  </form>
-{% else %}
-  <p>Décision : <b>{{ item.statut }}</b> par {{ item.validateur }} {% if item.commentaire %}— « {{ item.commentaire }} »{% endif %}</p>
-  {% if item.statut == 'valide' %}<p><a href="{{ url_for('telecharger_pdf', id_exec=id_exec) }}"><button class="vert" type="button">Télécharger le rapport PDF</button></a></p>{% endif %}
-{% endif %}
+    <!-- Agent 3 : Évaluateur-Risque + Matrice 4x4 -->
+    <section class="carte">
+      <div class="carte-header sep">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="agent-badge" aria-hidden="true">3</span>
+          <h2>Agent 3 — Évaluateur-Risque</h2>
+        </div>
+        <span class="badge b-{{ ev.niveau_ai_act }}">{{ ev.niveau_ai_act.replace('_',' ') }}</span>
+      </div>
+
+      <p style="margin-top:0">{{ ev.proposition.justification_ai_act }}</p>
+
+      <p style="margin:12px 0 6px"><b>Obligations AI Act :</b></p>
+      <ul style="margin:0 0 12px;padding-left:20px">
+        {% for o in ev.obligations_ai_act %}<li style="margin-bottom:4px">{{ o }}</li>{% endfor %}
+      </ul>
+
+      <p style="margin:0 0 8px"><b>AIPD :</b> {{ ev.motif_aipd }}</p>
+
+      {% if ev.informations_insuffisantes %}
+        <div class="alerte-info">
+          <strong>Informations insuffisantes pour conclure :</strong>
+          <ul>{% for i in ev.informations_insuffisantes %}<li>{{ i }}</li>{% endfor %}</ul>
+        </div>
+      {% endif %}
+
+      <div class="risques-grid">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>#</th><th>Risque CNIL</th><th>Gravité</th><th>Vrais.</th><th>Niveau</th><th>Mesures</th></tr>
+            </thead>
+            <tbody>
+              {% for r in ev.proposition.risques %}
+                <tr>
+                  <td><span class="risque-dot">{{ loop.index }}</span></td>
+                  <td><b>{{ r.type.replace('_',' ') }}</b></td>
+                  <td class="mono">{{ r.gravite }}/4</td>
+                  <td class="mono">{{ r.vraisemblance }}/4</td>
+                  <td><span class="badge b-{{ r.niveau|replace('é','e') }}">{{ r.niveau }}</span></td>
+                  <td>{{ r.mesures|join(' ; ') }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="matrice-box" aria-label="Matrice des risques gravité par vraisemblance">
+          <p class="matrice-titre">Matrice Gravité × Vraisemblance</p>
+          <div class="matrice-wrap">
+            <div class="matrice-axe-y">Gravité</div>
+            <table class="matrice-table">
+              <tbody>
+                {% for g in [4, 3, 2, 1] %}
+                  <tr>
+                    <th>{{ g }}</th>
+                    {% for v in [1, 2, 3, 4] %}
+                      {% if g >= 3 and v >= 3 %}
+                        {% set niv = 'eleve' %}
+                      {% elif g * v >= 6 %}
+                        {% set niv = 'modere' %}
+                      {% else %}
+                        {% set niv = 'faible' %}
+                      {% endif %}
+                      <td class="cell-m {{ niv }}" title="Gravité {{ g }} × Vraisemblance {{ v }} ({{ niv }})">
+                        {% for r in ev.proposition.risques %}
+                          {% if r.gravite == g and r.vraisemblance == v %}
+                            <span class="risque-dot" title="{{ r.type.replace('_',' ') }} ({{ r.niveau }})">{{ loop.index }}</span>
+                          {% endif %}
+                        {% endfor %}
+                      </td>
+                    {% endfor %}
+                  </tr>
+                {% endfor %}
+              </tbody>
+              <tfoot>
+                <tr><th></th><th>1</th><th>2</th><th>3</th><th>4</th></tr>
+              </tfoot>
+            </table>
+          </div>
+          <p class="matrice-axe-x">Vraisemblance</p>
+          <div class="matrice-couleurs">
+            <span class="matrice-swatch"><i style="background:#D1FAE5;border:1px solid #A7F3D0"></i>faible</span>
+            <span class="matrice-swatch"><i style="background:#FFEDD5;border:1px solid #FED7AA"></i>modéré</span>
+            <span class="matrice-swatch"><i style="background:#FEE2E2;border:1px solid #FECACA"></i>élevé</span>
+          </div>
+          <div class="matrice-legende">
+            {% for r in ev.proposition.risques %}
+              <div class="matrice-legende-item">
+                <span class="risque-dot">{{ loop.index }}</span>
+                <span>{{ r.type.replace('_',' ') }}</span>
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Réflexion — Critique déterministe -->
+    <section class="carte">
+      <div class="carte-header sep">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="agent-badge critique" aria-hidden="true">✓</span>
+          <h2>Réflexion — critique déterministe</h2>
+        </div>
+        {% if etat.critiques %}
+          {% if etat.critiques[-1].ok %}
+            <span class="badge b-valide">Contrôles validés</span>
+          {% else %}
+            <span class="badge b-eleve">{{ etat.critiques[-1].erreurs_deterministes|length }} erreur(s) non résolue(s)</span>
+          {% endif %}
+        {% endif %}
+      </div>
+
+      {% if etat.critiques and not etat.critiques[-1].ok %}
+        <div class="alerte-info" style="border-left-color:var(--rouge-btn);background:var(--rouge-fond);border-color:var(--rouge-bord)">
+          <strong style="color:var(--rouge)">{{ etat.critiques[-1].erreurs_deterministes|length }} erreur(s) non résolue(s)</strong> — à examiner avant de valider.
+        </div>
+      {% endif %}
+
+      {% if etat.critiques %}
+        {% for cr in etat.critiques %}
+          <div style="padding:8px 0;{% if not loop.last %}border-bottom:1px solid var(--bord);{% endif %}">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <b>Version {{ loop.index }} :</b>
+              {% if cr.erreurs_deterministes %}
+                <span class="badge b-eleve">{{ cr.erreurs_deterministes|length }} erreur(s)</span>
+              {% else %}
+                <span class="badge b-valide">aucune erreur</span>
+              {% endif %}
+            </div>
+            {% if cr.erreurs_deterministes %}
+              <ul style="margin:6px 0 0;padding-left:20px;font-size:.87rem">
+                {% for e in cr.erreurs_deterministes %}<li>{{ e }}</li>{% endfor %}
+              </ul>
+            {% endif %}
+          </div>
+        {% endfor %}
+      {% else %}
+        <p class="muted" style="margin:0">Aucune critique enregistrée.</p>
+      {% endif %}
+    </section>
+
+    <!-- Agent 4 : Rédacteur-AIPD -->
+    <section class="carte">
+      <div class="carte-header sep">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="agent-badge" aria-hidden="true">4</span>
+          <h2>Agent 4 — {{ etat.aipd.titre }}</h2>
+        </div>
+        <span class="muted">{{ etat.aipd.sections|length }} section(s)</span>
+      </div>
+      {% for s in etat.aipd.sections %}
+        <details class="aipd-section" {% if loop.first %}open{% endif %}>
+          <summary>{{ s.titre }}</summary>
+          <pre>{{ s.contenu }}</pre>
+        </details>
+      {% endfor %}
+    </section>
+  </div>
+
+  <!-- Colonne droite fixe : Revue humaine (HITL) & Parcours (inspiré du screenshot 5) -->
+  <aside class="hitl-rail" aria-label="Revue humaine et parcours de l'audit">
+    <section class="hitl-card {{ item.statut if item.statut != 'en_attente' else '' }}">
+      <div class="carte-header" style="margin-bottom:12px">
+        <h2>Revue humaine</h2>
+        <span class="badge b-{{ item.statut }}">{{ item.statut.replace('_',' ') }}</span>
+      </div>
+
+      {% if item.statut == 'en_attente' %}
+        <p class="muted" style="margin:0 0 10px">La validation d'un DPO ou d'un juriste est obligatoire avant toute génération du rapport PDF.</p>
+        <form method="post" action="{{ url_for('decision', id_exec=id_exec) }}">
+          <label for="validateur">Validateur (DPO / juriste) <span class="champ-requis" aria-hidden="true">*</span></label>
+          <input id="validateur" name="validateur" required placeholder="Nom et fonction du validateur">
+
+          <label for="commentaire">Commentaire</label>
+          <textarea id="commentaire" name="commentaire" class="hitl-textarea" placeholder="Saisissez vos observations, réserves ou le motif de votre décision…"></textarea>
+
+          <div class="hitl-btns">
+            <button class="rouge" type="submit" name="action" value="rejeter">Rejeter</button>
+            <button class="vert" type="submit" name="action" value="valider">Valider</button>
+          </div>
+        </form>
+      {% else %}
+        <div class="decision-banner {{ item.statut }}">
+          <div><b>Décision :</b> {{ item.statut }}</div>
+          <div><b>Validateur :</b> {{ item.validateur }}</div>
+          {% if item.commentaire %}<div style="margin-top:4px">« {{ item.commentaire }} »</div>{% endif %}
+          {% if item.decide_le %}<div style="margin-top:4px;font-size:.78rem;opacity:.85">Le {{ item.decide_le.replace('T', ' ') }}</div>{% endif %}
+        </div>
+        {% if item.statut == 'valide' %}
+          <a class="btn vert" style="width:100%" href="{{ url_for('telecharger_pdf', id_exec=id_exec) }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Télécharger le rapport PDF</span>
+          </a>
+        {% endif %}
+      {% endif %}
+    </section>
+
+    <section class="timeline-card" aria-label="Parcours de l'audit">
+      <h3>Parcours de l'audit</h3>
+      <ol class="tl-list">
+        <li class="tl-item">
+          <span class="tl-dot ok">1</span>
+          <div class="tl-copy"><b>Cartographe-Flux</b><span>{{ c.donnees|length }} donnée(s) · {{ c.flux|length }} flux</span></div>
+        </li>
+        <li class="tl-item">
+          <span class="tl-dot ok">2</span>
+          <div class="tl-copy"><b>Base légale &amp; RAG</b><span>{{ etat.base_legale.analyses|length }} finalité(s) · {{ etat.base_legale.sources|length }} source(s)</span></div>
+        </li>
+        <li class="tl-item">
+          <span class="tl-dot ok">3</span>
+          <div class="tl-copy"><b>Évaluateur-Risque</b><span>{{ ev.niveau_ai_act.replace('_',' ') }} · G29 : {{ ev.total_g29 }}/9</span></div>
+        </li>
+        <li class="tl-item">
+          <span class="tl-dot {{ 'ok' if (etat.critiques and etat.critiques[-1].ok) else 'warn' }}">4</span>
+          <div class="tl-copy">
+            <b>Critique déterministe</b>
+            <span>{% if etat.critiques and etat.critiques[-1].ok %}Aucune erreur restante{% elif etat.critiques %}{{ etat.critiques[-1].erreurs_deterministes|length }} erreur(s) à examiner{% else %}Non exécutée{% endif %}</span>
+          </div>
+        </li>
+        <li class="tl-item">
+          <span class="tl-dot ok">5</span>
+          <div class="tl-copy"><b>Rédacteur-AIPD</b><span>{{ etat.aipd.sections|length }} section(s) · v{{ etat.iteration }}</span></div>
+        </li>
+        <li class="tl-item">
+          <span class="tl-dot {{ 'ok' if item.statut == 'valide' else ('ko' if item.statut == 'rejete' else 'warn') }}">✓</span>
+          <div class="tl-copy">
+            <b>Validation humaine</b>
+            <span>{% if item.statut == 'en_attente' %}En attente de décision{% elif item.statut == 'valide' %}Validé par {{ item.validateur }}{% else %}Rejeté par {{ item.validateur }}{% endif %}</span>
+          </div>
+        </li>
+      </ol>
+    </section>
+  </aside>
 </div>
 {% endblock %}

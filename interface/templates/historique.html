@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block titre %}Historique des audits{% endblock %}
+{% block contenu %}
+<div class="page-head">
+  <div>
+    <h1>Historique des audits</h1>
+    <p>Recherchez, filtrez par statut et ouvrez le dossier détaillé de chaque audit.</p>
+  </div>
+  <a class="btn bleu" href="{{ url_for('nouveau') }}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+    <span>Nouvel audit</span>
+  </a>
+</div>
+
+<section class="carte">
+  <nav class="pastilles" aria-label="Filtrer par statut">
+    <a class="pastille {{ 'active' if not statut }}" href="{{ url_for('historique', q=q) if q else url_for('historique') }}">Tous</a>
+    {% for v, l in [('en_attente','En attente'),('valide','Validés'),('rejete','Rejetés')] %}
+      <a class="pastille p-{{ v }} {{ 'active' if statut == v }}" href="{{ url_for('historique', statut=v, q=q) if q else url_for('historique', statut=v) }}">{{ l }}</a>
+    {% endfor %}
+  </nav>
+
+  <form method="get" action="{{ url_for('historique') }}" class="filtres">
+    <div>
+      <label for="statut">Filtrer par statut</label>
+      <select id="statut" name="statut">
+        <option value="">Tous</option>
+        {% for v, l in [('en_attente','En attente'),('valide','Validé'),('rejete','Rejeté')] %}
+          <option value="{{ v }}" {{ 'selected' if statut == v }}>{{ l }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="q">Rechercher (nom du système ou identifiant)</label>
+      <input id="q" name="q" value="{{ q }}" placeholder="ex. TriCV">
+    </div>
+    <div>
+      <button class="bleu" type="submit">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <span>Filtrer</span>
+      </button>
+    </div>
+  </form>
+
+  <div class="table-toolbar" style="margin:16px 0 12px">
+    <span class="muted"><b>{{ liste|length }}</b> résultat(s) sur <b>{{ total }}</b> audit(s).</span>
+    {% if statut or q %}<a class="btn clair btn-sm" href="{{ url_for('historique') }}">Réinitialiser les filtres</a>{% endif %}
+  </div>
+
+  {% set vide = 'Aucun audit ne correspond à ces critères.' %}
+  {% include "_tableau_audits.html" %}
+</section>
+{% endblock %}

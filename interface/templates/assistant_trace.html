@@ -1,0 +1,71 @@
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;font-size:.78rem">
+  <span class="badge b-valide">Terminé</span>
+  <span class="mono muted">Exécution {{ id_exec }}</span>
+</div>
+
+<div class="trace-stats-row">
+  <div class="trace-stat-box">
+    <div class="trace-stat-label">Étapes</div>
+    <div class="trace-stat-val">{{ etapes|length }}</div>
+  </div>
+  <div class="trace-stat-box">
+    <div class="trace-stat-label">Durée</div>
+    <div class="trace-stat-val">{{ duree_totale }} s</div>
+  </div>
+  <div class="trace-stat-box">
+    <div class="trace-stat-label">Tokens</div>
+    <div class="trace-stat-val">{{ tokens }}</div>
+  </div>
+</div>
+
+<div class="wb-tabs" role="tablist" aria-label="Détails de l'exécution">
+  <button type="button" class="wb-tab-btn active" role="tab" aria-selected="true" data-wb-tab="trace">Trace ({{ etapes|length }})</button>
+  <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" data-wb-tab="obligations">Obligations ({{ ev.obligations_ai_act|length }})</button>
+  <button type="button" class="wb-tab-btn" role="tab" aria-selected="false" data-wb-tab="sources">Sources ({{ etat.base_legale.sources|length }})</button>
+</div>
+
+<div class="wb-tab-panel" data-wb-panel="trace">
+  {% if etapes %}
+    {% for e in etapes %}
+      <details class="trace {{ 'erreur' if e.statut != 'ok' }}">
+        <summary>
+          <span class="trace-num">{{ e.n }}</span>
+          <span class="trace-info">
+            <b>{{ e.titre }}</b> — {{ e.resume }}
+            <div class="meta">{% if e.duree is not none %}{{ e.duree }} s · {{ e.tokens }} tokens{% else %}durée non tracée{% endif %}</div>
+          </span>
+          <span class="trace-chevron" aria-hidden="true">▸</span>
+        </summary>
+        {% if e.detail %}<pre>{{ e.detail }}</pre>{% endif %}
+      </details>
+    {% endfor %}
+  {% else %}
+    <div class="vide">Aucune trace enregistrée.</div>
+  {% endif %}
+</div>
+
+<div class="wb-tab-panel" data-wb-panel="obligations" hidden>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Obligation AI Act</th></tr></thead>
+      <tbody>
+        {% for o in ev.obligations_ai_act %}
+          <tr><td>{{ o }}</td></tr>
+        {% else %}
+          <tr><td class="muted">Aucune obligation listée.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted" style="margin:8px 0 0">Échéance : <b>{{ ev.echeance_ai_act }}</b></p>
+</div>
+
+<div class="wb-tab-panel" data-wb-panel="sources" hidden>
+  <div class="sources-liste">
+    {% for s in etat.base_legale.sources %}
+      <div class="source-item">{{ s.reference }}</div>
+    {% else %}
+      <div class="vide">Aucune source citée.</div>
+    {% endfor %}
+  </div>
+</div>

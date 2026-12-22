@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% block titre %}Assistant d'audit{% endblock %}
+{% block classe_main %}workbench{% endblock %}
+{% block pied %}{% endblock %}
+{% block contenu %}
+<div class="wb">
+  <!-- Panneau gauche : État du système & exemples -->
+  <aside class="wb-left" aria-label="État du système et exemples">
+    <div class="wb-pane-head">
+      <h2>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--bleu)" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>Assistant</span>
+      </h2>
+      <a class="btn clair btn-sm" href="{{ url_for('nouveau') }}">Formulaire</a>
+    </div>
+
+    <div class="wb-status-card">
+      <div style="font-size:.76rem;font-weight:700;color:var(--nuit);margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em">État du système</div>
+      <div class="wb-status-row">
+        <span class="muted">Mode LLM</span>
+        <span class="puce {{ 'mock' if mode == 'mock' else 'reel' }}">{{ mode }}</span>
+      </div>
+      <div class="wb-status-row">
+        <span class="muted">Audits enregistrés</span>
+        <b class="mono" style="color:var(--nuit)">{{ nb_audits }}</b>
+      </div>
+      <p class="aide" style="margin-top:6px">
+        {% if mode == 'mock' %}Réponses simulées, sans appel à Gemini.{% else %}Modèle réel : un audit consomme du quota.{% endif %}
+      </p>
+    </div>
+
+    <div class="wb-section-title">Essayer un exemple</div>
+    {% for e in exemples %}
+      <button type="button" class="ex" data-i="{{ loop.index0 }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        <span>{{ e.nom }}</span>
+      </button>
+    {% endfor %}
+
+    <div class="wb-left-foot">
+      Sources : RGPD, AI Act (règlement (UE) 2024/1689) et fiches CNIL. Ne remplace pas un avis juridique.
+    </div>
+  </aside>
+
+  <!-- Panneau central : Conversation & saisie -->
+  <section class="wb-center" aria-label="Conversation d'audit">
+    <div class="wb-center-head">
+      <div>
+        <h1>Décrivez votre système d'IA</h1>
+        <p>Classer le système → retrouver les articles applicables → obtenir un dossier à faire valider.</p>
+      </div>
+      <span class="puce {{ 'mock' if mode == 'mock' else 'reel' }}">RGPD · AI Act · CNIL</span>
+    </div>
+
+    <div id="fil" aria-live="polite">
+      <div class="vide" id="accueil-vide">
+        <div style="font-weight:700;color:var(--nuit);margin-bottom:4px">Prêt pour une analyse conversationnelle</div>
+        Choisissez un exemple à gauche ou décrivez votre système en bas de page, puis envoyez. L'analyse est synchrone : la page affiche ensuite le résultat et la trace réelle de chaque agent à droite.
+      </div>
+    </div>
+
+    <div class="composeur">
+      <form id="form" autocomplete="off">
+        <div>
+          <label for="nom">Nom du système</label>
+          <input id="nom" name="nom" maxlength="120" placeholder="Ex. TriCV" required>
+        </div>
+        <div>
+          <label for="description">Description (20 caractères minimum)</label>
+          <textarea id="description" name="description" placeholder="Décrivez le système : finalité, données traitées, utilisateurs, décisions prises…" required></textarea>
+        </div>
+        <button id="envoi" class="bleu" type="submit" title="Lancer l'audit" aria-label="Lancer l'audit">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </button>
+        <input type="hidden" name="organisation" id="organisation">
+        <input type="hidden" name="pays" id="pays">
+      </form>
+    </div>
+  </section>
+
+  <!-- Panneau droit : Trace des agents, Obligations & Sources -->
+  <aside class="wb-right" aria-label="Trace des agents">
+    <div class="wb-pane-head">
+      <h2>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--nuit)" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        <span>Trace des agents</span>
+      </h2>
+    </div>
+    <div id="droite">
+      <div class="vide">La trace des agents (statut, durée, tokens), les obligations AI Act et les sources réglementaires apparaîtront ici après l'analyse.</div>
+    </div>
+  </aside>
+</div>
+
+<script>
+const EX = {{ exemples|tojson }};
+const $ = id => document.getElementById(id);
+const ICONE_USER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+const ICONE_AGENT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>';
+const ICONE_ENVOI = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
+
+document.querySelectorAll('.ex').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.ex').forEach(x => x.classList.remove('selected'));
+  b.classList.add('selected');
+  const e = EX[b.dataset.i];
+  $('nom').value = e.nom;
+  $('description').value = e.description;
+  $('organisation').value = e.organisation || '';
+  $('pays').value = e.pays || '';
+  $('description').focus();
+});
+
+function echapper(t) {
+  const d = document.createElement('div');
+  d.textContent = t;
+  return d.innerHTML;
+}
+
+$('form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const nom = $('nom').value.trim();
+  const desc = $('description').value.trim();
+  const vide = $('accueil-vide');
+  if (vide) vide.remove();
+
+  $('fil').innerHTML = `<div class="msg user-msg"><div class="ico u">${ICONE_USER}</div><div class="bulle"><div class="bulle-nom">${echapper(nom)}</div>${echapper(desc)}</div></div>
+    <div class="msg"><div class="ico a">${ICONE_AGENT}</div><div class="statut" id="statut" role="status"><span class="rond bleu" aria-hidden="true"></span><span>Analyse en cours… ne fermez pas la page.</span></div></div><div id="resultat"></div>`;
+  $('droite').innerHTML = '<div class="vide"><span class="rond bleu" style="margin-right:8px" aria-hidden="true"></span>Analyse en cours…</div>';
+  $('envoi').disabled = true;
+  $('envoi').innerHTML = '<span class="rond" aria-hidden="true"></span>';
+
+  try {
+    const r = await fetch("{{ url_for('assistant_auditer') }}", { method: 'POST', body: new FormData($('form')) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.erreur || 'Erreur inconnue');
+    $('statut').outerHTML = '<div class="statut ok" role="status">Terminé</div>';
+    $('resultat').innerHTML = j.centre;
+    $('droite').innerHTML = j.droite;
+    $('nom').value = '';
+    $('description').value = '';
+    $('organisation').value = '';
+    $('pays').value = '';
+    document.querySelectorAll('.ex').forEach(x => x.classList.remove('selected'));
+  } catch (e) {
+    $('statut').className = 'statut err';
+    $('statut').setAttribute('role', 'alert');
+    $('statut').textContent = e.message;
+    $('droite').innerHTML = "<div class=\"vide\">Aucune trace : l'audit n'a pas abouti.</div>";
+  } finally {
+    $('envoi').disabled = false;
+    $('envoi').innerHTML = ICONE_ENVOI;
+  }
+});
+
+$('description').addEventListener('keydown', ev => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter' && !$('envoi').disabled) {
+    $('form').requestSubmit();
+  }
+});
+</script>
+{% endblock %}

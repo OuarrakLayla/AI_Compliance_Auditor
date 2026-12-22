@@ -1,36 +1,86 @@
 {% extends "base.html" %}
-{% block titre %}Nouvel audit{% endblock %}
+{% block titre %}Accueil{% endblock %}
 {% block contenu %}
-<div class="carte entree">
-  <h2>Décrire le système d'IA à auditer</h2>
-  <p class="muted">Mode LLM : <b>{{ mode }}</b>{% if mode == 'mock' %} (règles déterministes, sans clé Groq){% endif %}.
-    Décrivez la finalité, les données traitées, les personnes concernées, les modèles utilisés et l'hébergement.</p>
-  <form method="post" action="{{ url_for('lancer_audit') }}" id="f">
-    <label for="nom">Nom du système</label><input id="nom" name="nom" required>
-    <label for="organisation">Organisation</label><input id="organisation" name="organisation">
-    <label for="pays">Hébergement / fournisseurs</label><input id="pays" name="pays">
-    <label for="description">Description</label><textarea id="description" name="description" required minlength="20"></textarea>
-    <p><button type="submit">Lancer l'audit</button>
-       <button type="button" onclick="exemple()" style="background:#718096">Charger l'auto-évaluation</button></p>
-  </form>
+<div class="page-head">
+  <div>
+    <h1>Bienvenue dans AI Compliance Auditor</h1>
+    <p>Analysez la conformité d'un système d'IA au <b>RGPD</b>, à l'<b>AI Act</b> et aux recommandations de la <b>CNIL</b> avec supervision humaine avant génération du PDF.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn clair" href="{{ url_for('historique') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+      <span>Consulter les audits</span>
+    </a>
+    <a class="btn bleu" href="{{ url_for('nouveau') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+      <span>Nouvel audit</span>
+    </a>
+  </div>
 </div>
 
-<div class="carte">
-  <h2>Audits (file de revue humaine)</h2>
-  {% if audits %}
-  <table><tr><th>Date</th><th>Système</th><th>AI Act</th><th>Risque</th><th>Statut</th></tr>
-  {% for id, a in audits %}
-    {% set ev = a.etat.evaluation %}
-    <tr><td>{{ a.cree_le.replace('T',' ') }}</td>
-      <td><a href="{{ url_for('voir_audit', id_exec=id) }}">{{ a.etat.entree.nom }}</a></td>
-      <td><span class="badge b-{{ ev.niveau_ai_act }}">{{ ev.niveau_ai_act.replace('_',' ') }}</span></td>
-      <td><span class="badge b-{{ ev.niveau_risque_global|replace('é','e') }}">{{ ev.niveau_risque_global }}</span></td>
-      <td><span class="badge b-{{ a.statut }}">{{ a.statut.replace('_',' ') }}</span></td></tr>
-  {% endfor %}</table>
-  {% else %}<p class="muted">Aucun audit pour l'instant.</p>{% endif %}
-</div>
-<script>
-const EX = {{ exemple|safe }};
-function exemple(){ for (const [k,v] of [["nom",EX.nom],["organisation",EX.organisation],["pays",EX.pays_hebergement],["description",EX.description]]) document.getElementById(k).value=v; }
-</script>
+<!-- Carte workflow & 4 KPIs colorés (style SaaS Dashboard) -->
+<section class="workflow-card" aria-label="Indicateurs de conformité">
+  <div class="workflow-top">
+    <div>
+      <div class="workflow-title">
+        <h2>Vue d'ensemble des audits</h2>
+        <span class="puce {{ 'mock' if mode == 'mock' else 'reel' }}">LLM : {{ mode }}</span>
+      </div>
+      <p class="muted" style="margin:4px 0 0">
+        {% if mode == 'mock' %}Réponses simulées par des règles déterministes, sans appel à Gemini.{% else %}Modèle réel actif — un audit consomme plusieurs requêtes API.{% endif %}
+      </p>
+    </div>
+    <nav class="workflow-tabs" aria-label="Vues rapides">
+      <a class="active" href="{{ url_for('index') }}">Vue globale</a>
+      <a href="{{ url_for('historique', statut='en_attente') }}">En attente</a>
+      <a href="{{ url_for('historique') }}">Historique</a>
+    </nav>
+  </div>
+
+  <div class="kpis-color">
+    <div class="kpi-tile total">
+      <div class="muted">Audits au total</div><div class="v">{{ stats.total }}</div>
+      <span class="kpi-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span>
+    </div>
+    <div class="kpi-tile ok">
+      <div class="muted">Validés</div><div class="v">{{ stats.valide }}</div>
+      <span class="kpi-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></span>
+    </div>
+    <div class="kpi-tile att">
+      <div class="muted">En attente</div><div class="v">{{ stats.en_attente }}</div>
+      <span class="kpi-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
+    </div>
+    <div class="kpi-tile ko">
+      <div class="muted">Rejetés</div><div class="v">{{ stats.rejete }}</div>
+      <span class="kpi-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg></span>
+    </div>
+  </div>
+
+  <div class="chaine-strip" aria-label="Enchaînement des agents">
+    <span class="chaine-step"><b>1</b> Cartographe-Flux</span><span class="chaine-arrow" aria-hidden="true">→</span>
+    <span class="chaine-step"><b>2</b> Base légale</span><span class="chaine-arrow" aria-hidden="true">→</span>
+    <span class="chaine-step"><b>3</b> Risques AI Act</span><span class="chaine-arrow" aria-hidden="true">→</span>
+    <span class="chaine-step"><b>4</b> Critique</span><span class="chaine-arrow" aria-hidden="true">→</span>
+    <span class="chaine-step"><b>5</b> AIPD</span><span class="chaine-arrow" aria-hidden="true">→</span>
+    <span class="chaine-step humain"><b>✓</b> Validation humaine &amp; PDF</span>
+  </div>
+</section>
+
+<!-- Tableau des derniers audits -->
+<section class="carte">
+  <div class="table-toolbar">
+    <form class="toolbar-search" method="get" action="{{ url_for('historique') }}" role="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input type="search" name="q" placeholder="Filtrer par nom ou identifiant…" aria-label="Rechercher dans les audits">
+    </form>
+    <div class="head-actions">
+      <span class="muted">Derniers audits · Total : <b>{{ stats.total }}</b></span>
+      <a class="btn clair btn-sm" href="{{ url_for('assistant') }}">Assistant IA</a>
+      {% if stats.total > 0 %}
+        <a class="btn bleu btn-sm" href="{{ url_for('historique') }}">Voir tout</a>
+      {% endif %}
+    </div>
+  </div>
+  {% set liste = derniers %}{% include "_tableau_audits.html" %}
+</section>
 {% endblock %}

@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% block titre %}Nouvel audit{% endblock %}
+{% block contenu %}
+<div class="page-head">
+  <div>
+    <h1>Nouvel audit de conformité</h1>
+    <p>Renseignez les informations du système d'IA. Les sections facultatives peuvent rester repliées pour alléger la saisie.</p>
+  </div>
+  <span class="puce {{ 'mock' if mode == 'mock' else 'reel' }}">Mode LLM : {{ mode }}</span>
+</div>
+
+<!-- Stepper horizontal (inspiré du portail VendorFlow) -->
+<nav class="stepper-top" aria-label="Sections du formulaire">
+  <a class="step-item active" href="#sec-infos"><span class="step-circle">1</span><span>Informations générales</span></a>
+  <span class="step-line" aria-hidden="true"></span>
+  <a class="step-item" href="#sec-desc"><span class="step-circle">2</span><span>Description du système</span></a>
+  <span class="step-line" aria-hidden="true"></span>
+  <a class="step-item" href="#sec-complements" data-open-details="details-complements"><span class="step-circle">3</span><span>Données personnelles</span></a>
+  <span class="step-line" aria-hidden="true"></span>
+  <a class="step-item" href="#sec-transferts" data-open-details="details-complements"><span class="step-circle">4</span><span>Conservation &amp; transferts</span></a>
+  <span class="step-line" aria-hidden="true"></span>
+  <a class="step-item" href="#sec-supervision" data-open-details="details-complements"><span class="step-circle">5</span><span>Supervision humaine</span></a>
+</nav>
+
+<div class="form-layout">
+  <!-- Rail gauche : Étapes + Aide + Cas de référence -->
+  <aside class="form-rail">
+    <div class="rail-card">
+      <div style="font-size:.7rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--texte-muted)">Étapes du dossier</div>
+      <ul class="rail-steps">
+        <li><a class="active" href="#sec-infos"><span class="step-circle" style="width:22px;height:22px;font-size:.7rem">1</span><span>Informations générales<small>Nom, organisation, pays</small></span></a></li>
+        <li><a href="#sec-desc"><span class="step-circle" style="width:22px;height:22px;font-size:.7rem">2</span><span>Description IA<small>Obligatoire, 20 car. min.</small></span></a></li>
+        <li><a href="#sec-complements" data-open-details="details-complements"><span class="step-circle" style="width:22px;height:22px;font-size:.7rem">3</span><span>Données personnelles<small>Optionnel</small></span></a></li>
+        <li><a href="#sec-transferts" data-open-details="details-complements"><span class="step-circle" style="width:22px;height:22px;font-size:.7rem">4</span><span>Conservation &amp; transferts<small>Optionnel</small></span></a></li>
+        <li><a href="#sec-supervision" data-open-details="details-complements"><span class="step-circle" style="width:22px;height:22px;font-size:.7rem">5</span><span>Supervision humaine<small>Optionnel</small></span></a></li>
+      </ul>
+    </div>
+
+    <div class="rail-card">
+      <label for="exemple" style="margin-top:0">Charger un exemple</label>
+      <select id="exemple" onchange="charger(this.value)">
+        <option value="">— Choisir un cas de référence —</option>
+        {% for c in cas %}<option value="{{ loop.index0 }}">{{ c.entree.nom }}</option>{% endfor %}
+      </select>
+      <p class="aide" style="margin-top:6px">Cas de référence utilisés pour l'évaluation du projet.</p>
+    </div>
+
+    <div class="help-card">
+      <strong>
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--bleu)" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+        <span>Besoin d'aide ?</span>
+      </strong>
+      {% if mode == 'mock' %}
+        Mode <b>mock</b> : règles déterministes, sans appel à Gemini.
+      {% else %}
+        Mode réel : un audit consomme plusieurs requêtes Gemini (quota limité).
+      {% endif %}
+      Le système ne devine jamais une information absente.
+    </div>
+  </aside>
+
+  <!-- Formulaire principal -->
+  <form method="post" action="{{ url_for('lancer_audit') }}" id="f">
+    <section class="carte" id="sec-infos">
+      <div class="carte-header sep">
+        <div class="carte-titre-bar"><h2>Informations générales</h2></div>
+        <span class="muted">Section 1</span>
+      </div>
+      <div class="grille2">
+        <div>
+          <label for="nom">Nom du système <span class="champ-requis" aria-hidden="true">*</span></label>
+          <input id="nom" name="nom" required maxlength="120" placeholder="ex. TriCV">
+          <p class="aide">Obligatoire (120 caractères max.).</p>
+        </div>
+        <div>
+          <label for="organisation">Organisation responsable</label>
+          <input id="organisation" name="organisation" placeholder="ex. Entreprise de services numériques">
+          <p class="aide">Facultatif. « Non précisée » si vide.</p>
+        </div>
+      </div>
+      <label for="pays">Hébergement / fournisseurs</label>
+      <input id="pays" name="pays" placeholder="ex. Serveurs en France ; API d'un fournisseur aux États-Unis">
+      <p class="aide">Facultatif. Pays d'hébergement du système et des modèles d'IA utilisés.</p>
+    </section>
+
+    <section class="carte" id="sec-desc">
+      <div class="carte-header sep">
+        <div class="carte-titre-bar"><h2>Description du système IA</h2></div>
+        <span class="badge b-en_attente">Obligatoire</span>
+      </div>
+      <label for="description" style="margin-top:0">Fonctionnement, finalités et public concerné <span class="champ-requis" aria-hidden="true">*</span></label>
+      <textarea id="description" name="description" required minlength="20"
+        placeholder="Que fait le système ? Quelles données traite-t-il ? Qui sont les personnes concernées ? Prend-il des décisions ?"></textarea>
+      <div class="compteur-barre">
+        <p class="aide" style="margin:0">Minimum 20 caractères (les champs complémentaires ne remplacent pas ce texte).</p>
+        <span id="compteur" class="compteur-pill" aria-live="polite">0 caractère</span>
+      </div>
+    </section>
+
+    <details class="accordeon-form" id="details-complements">
+      <summary id="sec-complements">Informations complémentaires (facultatif : données, conservation, transferts, supervision)</summary>
+      <div class="accordeon-body">
+        <p class="aide" style="margin-bottom:10px">Ces précisions sont ajoutées à la description envoyée aux agents. Ne remplissez que ce que vous savez.</p>
+
+        <label for="donnees">Données personnelles traitées</label>
+        <input id="donnees" name="donnees" placeholder="ex. identité, coordonnées, CV, photo">
+
+        <div class="grille2" id="sec-transferts" style="margin-top:4px">
+          <div>
+            <label for="conservation">Durée de conservation</label>
+            <input id="conservation" name="conservation" placeholder="ex. 2 ans après la candidature">
+          </div>
+          <div>
+            <label for="transferts">Partage et transferts de données</label>
+            <input id="transferts" name="transferts" placeholder="ex. envoi à un prestataire aux États-Unis">
+          </div>
+        </div>
+
+        <div id="sec-supervision" style="margin-top:4px">
+          <label for="supervision">Supervision humaine</label>
+          <input id="supervision" name="supervision" placeholder="ex. un recruteur valide chaque rejet">
+        </div>
+      </div>
+    </details>
+
+    <div class="form-actions-bar">
+      <a class="btn clair" href="{{ url_for('index') }}">← Retour</a>
+      <div class="head-actions">
+        <span class="muted" id="attente" role="status" style="display:none;align-items:center;gap:6px">
+          <span class="rond bleu" aria-hidden="true"></span>Analyse en cours… ne fermez pas cette page.
+        </span>
+        <button type="submit" class="bleu" id="lancer">
+          <span>Lancer l'audit</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<script>
+const CAS = {{ cas|tojson }};
+function charger(i) {
+  if (i === "") return;
+  const e = CAS[i].entree;
+  document.getElementById("nom").value = e.nom || "";
+  document.getElementById("organisation").value = e.organisation || "";
+  document.getElementById("pays").value = e.pays_hebergement || "";
+  document.getElementById("description").value = e.description || "";
+  maj();
+}
+const d = document.getElementById("description");
+const compteur = document.getElementById("compteur");
+function maj() {
+  const n = d.value.length;
+  compteur.textContent = n + (n > 1 ? " caractères" : " caractère");
+  compteur.classList.toggle("ok", n >= 20);
+}
+d.addEventListener("input", maj);
+maj();
+document.querySelectorAll("[data-open-details]").forEach(a => {
+  a.addEventListener("click", () => {
+    const det = document.getElementById(a.dataset.openDetails);
+    if (det) det.open = true;
+  });
+});
+document.getElementById("f").addEventListener("submit", function () {
+  const b = document.getElementById("lancer");
+  b.disabled = true;
+  b.innerHTML = '<span class="rond" aria-hidden="true"></span><span>Analyse en cours…</span>';
+  document.getElementById("attente").style.display = "inline-flex";
+});
+</script>
+{% endblock %}

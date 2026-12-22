@@ -1,0 +1,52 @@
+<div class="niveau-carte">
+  <div class="niveau-badges">
+    <span><b>Niveau AI Act :</b> <span class="badge b-{{ ev.niveau_ai_act }}">{{ ev.niveau_ai_act.replace('_',' ') }}</span></span>
+    <span><b>Risque global :</b> <span class="badge b-{{ ev.niveau_risque_global|replace('é','e') }}">{{ ev.niveau_risque_global }}</span></span>
+  </div>
+  <div class="muted">{{ ev.proposition.justification_ai_act }}</div>
+</div>
+
+<div class="synthese">
+  <h4>Résumé</h4>
+  <p>Système analysé : <b>{{ etat.entree.nom }}</b>. Niveau AI Act : <b>{{ ev.niveau_ai_act.replace('_',' ') }}</b> ;
+     <b>{{ ev.total_g29 }}</b> critère(s) du G29 sur 9 ; AIPD <b>{{ 'obligatoire' if ev.aipd_obligatoire else 'non obligatoire' }}</b>
+     ({{ ev.motif_aipd }}). Échéance AI Act : <b>{{ ev.echeance_ai_act }}</b>.</p>
+
+  <h4>Risques pour la vie privée (méthode CNIL)</h4>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Risque</th><th>Gravité</th><th>Vraisemblance</th><th>Niveau</th></tr>
+      </thead>
+      <tbody>
+        {% for r in ev.proposition.risques %}
+          <tr>
+            <td>{{ r.type.replace('_',' ') }}</td>
+            <td class="mono">{{ r.gravite }}/4</td>
+            <td class="mono">{{ r.vraisemblance }}/4</td>
+            <td><span class="badge b-{{ r.niveau|replace('é','e') }}">{{ r.niveau }}</span></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h4>Obligations et échéances</h4>
+  <p>{{ ev.calendrier_ai_act }}</p>
+  <p class="muted">Le détail des obligations est dans le panneau de droite ; chacune renvoie à son article.</p>
+
+  <h4>Prochaines étapes recommandées</h4>
+  <ol>
+    {% if ev.informations_insuffisantes %}<li>Compléter les informations manquantes : {{ ev.informations_insuffisantes|join(' ; ') }}.</li>{% endif %}
+    {% if etat.critiques and not etat.critiques[-1].ok %}<li>Examiner les {{ etat.critiques[-1].erreurs_deterministes|length }} erreur(s) non résolue(s) signalée(s) par la critique avant validation.</li>{% endif %}
+    <li>Faire relire le dossier par le DPO ou un juriste, puis le valider ou le rejeter.</li>
+    <li>Après validation, télécharger le rapport PDF.</li>
+  </ol>
+</div>
+
+<p class="lien-dossier">
+  <a class="btn bleu" href="{{ url_for('voir_audit', id_exec=id_exec) }}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+    <span>Ouvrir le dossier complet et valider</span>
+  </a>
+</p>

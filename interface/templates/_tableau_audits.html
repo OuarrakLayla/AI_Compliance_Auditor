@@ -1,0 +1,47 @@
+{% if liste %}
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Identifiant</th>
+        <th>Système</th>
+        <th>AI Act</th>
+        <th>Risque</th>
+        <th>Date</th>
+        <th>Statut</th>
+        <th style="text-align:right">Détail</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for id, a in liste %}
+        {% set ev = a.etat.evaluation %}
+        <tr>
+          <td class="cell-id">{{ id }}</td>
+          <td class="cell-nom">
+            <a href="{{ url_for('voir_audit', id_exec=id) }}">{{ a.etat.entree.nom }}</a>
+            {% if a.etat.entree.organisation and a.etat.entree.organisation != 'Non précisée' %}
+              <span class="cell-sub">{{ a.etat.entree.organisation }}</span>
+            {% endif %}
+          </td>
+          <td>{% if ev %}<span class="badge b-{{ ev.niveau_ai_act }}">{{ ev.niveau_ai_act.replace('_',' ') }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td>{% if ev %}<span class="badge b-{{ ev.niveau_risque_global|replace('é','e') }}">{{ ev.niveau_risque_global }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td class="cell-date">{{ a.cree_le.replace('T',' ') }}</td>
+          <td><span class="badge b-{{ a.statut }}">{{ a.statut.replace('_',' ') }}</span></td>
+          <td class="cell-action">
+            <a class="action-eye" href="{{ url_for('voir_audit', id_exec=id) }}" title="Ouvrir le dossier {{ id }}" aria-label="Ouvrir le dossier {{ a.etat.entree.nom }}">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </a>
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="etat-vide">
+  <span class="etat-vide-icone" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+  </span>
+  <p>{{ vide or "Aucun audit pour l'instant." }}</p>
+</div>
+{% endif %}
