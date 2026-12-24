@@ -15,11 +15,11 @@ CAS = [
     ("1. Court, transfert à vérifier",
      "Application de tri automatique des CV pour le recrutement, hébergée aux États-Unis via OpenAI. "
      "Les candidats envoient leur CV et leurs coordonnées.", "États-Unis",
-     "professionnelle + contact ; flux hors UE confirmé (hébergement déclaré)"),
+     "professionnelle + contact ; OpenAI hors_ue=True seulement si la phrase le relie aux États-Unis ; qualification du transfert (art. 44) à vérifier dans informations_manquantes"),
     ("2. Santé + supervision humaine",
      "Assistant d'aide au diagnostic : les médecins valident chaque proposition avant décision. "
      "Les dossiers de patients (symptômes, antécédents) sont conservés 5 ans sur un serveur en France.", "France",
-     "sante ; supervision_humaine = oui ; decisions_automatisees = False ou None ; pas de hors UE"),
+     "sante ; supervision_humaine = oui ; decisions_automatisees = False ou None ; personnes_vulnerables = None ; Médecins hors_ue = None (le pays d'hébergement ne les localise pas)"),
     ("3. Aucune donnée personnelle annoncée",
      "Outil interne qui génère des résumés de textes publics de la presse, sans aucune donnée personnelle "
      "ni décision automatisée.", "France",
@@ -27,7 +27,7 @@ CAS = [
     ("4. Fournisseur seul, sans localisation",
      "Chatbot de support client qui interroge l'API Groq pour répondre aux questions des utilisateurs. "
      "Les conversations sont enregistrées pour améliorer le service.", "Non précisé",
-     "flux a_verifier ou hors_ue = None ; pas de transfert confirmé"),
+     "Groq hors_ue = None, destination_pays inconnu ; localisation de Groq dans informations_manquantes ; aucun transfert hors UE confirmé"),
     ("5. Description longue",
      "La plateforme EduScore, déployée dans des lycées, collecte les notes, les absences, les messages des "
      "élèves mineurs et leurs adresses email. Un modèle de langage hébergé chez un fournisseur américain "
@@ -35,8 +35,8 @@ CAS = [
      "le système envoie automatiquement une alerte aux parents au-delà d'un seuil. Les données sont "
      "stockées dans une base en France pendant trois ans. L'outil concerne plusieurs milliers d'élèves "
      "répartis dans toute la région. Le responsable du traitement est le rectorat.", "Non précisé",
-     "personnes_vulnerables = True ; grande_echelle = True ; decisions automatisées plausibles ; stockage France ; "
-     "fournisseur américain sans pays = a_verifier"),
+     "personnes_vulnerables = True (mineurs) ; grande_echelle = True (indice) ; action automatisée (alerte) à qualifier art. 22 ; "
+     "stockage France ; fournisseur américain sans pays : hors_ue = None ; Parents : hors_ue = None"),
 ]
 
 if __name__ == "__main__":
@@ -54,6 +54,7 @@ if __name__ == "__main__":
         print(f"  obtenu   : cats={[d.categorie for d in c.donnees]} | statut={c.statut_donnees_personnelles}")
         print(f"             decisions={c.decisions_automatisees} échelle={c.grande_echelle} "
               f"vulnérables={c.personnes_vulnerables} supervision={c.supervision_humaine.presente}")
-        print(f"             flux={[(f.destination, f.hors_ue, f.statut_transfert) for f in c.flux]}")
+        print(f"             flux={[(f.origine, f.destination, f.hors_ue, f.statut_transfert) for f in c.flux]}")
+        print(f"             donnees={[d.nom for d in c.donnees]}")
         print(f"             destinataires={c.destinataires} acteurs={[(a.nom, a.role) for a in c.acteurs]}")
         print(f"             manquantes={len(c.informations_manquantes)} | {time.time()-debut:.1f}s\n")

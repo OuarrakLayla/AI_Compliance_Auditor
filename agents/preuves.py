@@ -20,7 +20,11 @@ _SUPERVISION = (
 _ABSENCE_SUPERVISION = re.compile(
     r"\b(?:sans|aucune?|pas de|pas d')\s*(?:dispositif de )?"
     r"(?:supervision|controle|intervention|validation|verification|revue)"
-    r"|\bsans (?:qu'un |qu'aucun |aucun )humain")
+    r"|\bsans (?:qu'un |qu'aucun |aucun )humain"
+    r"|\b(?:supervision|controle|validation|intervention)(?: humain\w*)? (?:est |reste )?(?:absente?|inexistante?)"
+    r"|\babsence de (?:supervision|controle|validation|intervention)"
+    r"|\baucune? \w+ ne (?:valid|verifi|control|supervis|relis)\w*"
+    r"|\bne (?:valid|verifi|control|supervis|relis)\w* (?:pas|jamais|aucun)")
 
 _PAS_DES_ACTEURS = ("chatbot", "application", "systeme", "logiciel")
 
@@ -66,11 +70,12 @@ def exiger_preuves(cartographie, description, *, decisions, echelle, vulnerables
             update={"presente": "inconnu", "description": "Non précisée"})
         manquantes.append("Modalités de supervision humaine")
 
-    # 3. « False » : seulement si l'absence est écrite
+    # 3. « True » ou « False » : seulement si la description l'étaye (indice écrit)
     for champ, detecte in (("decisions_automatisees", decisions),
                            ("grande_echelle", echelle),
                            ("personnes_vulnerables", vulnerables)):
-        if getattr(cartographie, champ) is False and detecte is not False:
+        valeur = getattr(cartographie, champ)
+        if (valeur is False and detecte is not False) or (valeur is True and detecte is not True):
             maj[champ] = None
 
     # 4. Un logiciel n'est pas un acteur

@@ -1,0 +1,315 @@
+"""Régressions de l'Agent 1 sur les 5 scénarios de evaluation/cas_agent1.py.
+
+Aucun appel Gemini : les sorties du LLM sont SIMULÉES (reprises des JSON réels observés pour
+les scénarios 2, 3 et 4 ; reconstituées pour 1 et 5) et passent par `executer`, donc par les
+garde-fous réels. On teste ce que le code garantit, pas ce que dit le modèle.
+"""
+import os
+
+os.environ["LLM_MODE"] = "mock"
+
+import pytest  # noqa: E402
+
+import config  # noqa: E402
+
+config.LLM_MODE = "mock"
+
+from agents import cartographe as c  # noqa: E402
+from orchestration.graph import auditer  # noqa: E402
+from schemas.audit import (Acteur, Cartographie, ComposantIA, DescriptionSysteme,  # noqa: E402
+                           DonneeTraitee, EtatAudit, Flux, INCONNU, Stockage, SupervisionHumaine)
+
+from evaluation.cas_agent1 import CAS  # noqa: E402
+
+
+# --- utilitaires --------------------------------------------------------------------------
+def desc(i):
+    """Description exacte du scénario i (1 à 5) de evaluation/cas_agent1.py."""
+    _, texte, pays, _ = CAS[i - 1]
+    return DescriptionSysteme(nom="Systeme", description=texte, pays_hebergement=pays)
+
+
+def donnee(nom, categorie, statut="confirmee", pers="Personnes concernées", source="Description"):
+    return DonneeTraitee(nom=nom, categorie=categorie, personnes_concernees=pers, source=source,
+                         justification="cité dans la description", statut_identification=statut)
+
+
+def flux(origine, destination, hors_ue=None, pays=INCONNU, statut="confirme", donnees=()):
+    return Flux(origine=origine, destination=destination, hors_ue=hors_ue, destination_pays=pays,
+                statut_transfert=statut, donnees=list(donnees))
+
+
+def passer_par_agent1(monkeypatch, description, sortie_llm):
+    """Exécute `executer` en simulant la réponse du LLM (mode non-mock)."""
+    monkeypatch.setattr(config, "LLM_MODE", "gemini")
+    monkeypatch.setattr(c, "appeler_json", lambda **kw: sortie_llm)
+    return c.executer(EtatAudit(entree=description))["cartographie"]
+
+
+def a_manquante(carto, debut):
+    return any(m.startswith(debut) for m in carto.informations_manquantes)
+
+
+@pytest.fixture
+def sans_fichiers(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "FICHIER_REVUE", tmp_path / "revue.json")
+    monkeypatch.setattr(config, "DOSSIER_RAPPORTS", tmp_path)
+
+
+# --- sorties simulées ----------------------------------------------------------------------
+def llm_cas1(openai_hors_ue=True):
+    return Cartographie(
+        finalites=["Tri automatique des CV pour le recrutement"],
+        donnees=[donnee("CV", "professionnelle", pers="Candidats"),
+                 donnee("Coordonnées", "contact", pers="Candidats")],
+        flux=[flux("Candidats", "Application de tri automatique des CV", None, INCONNU),
+              flux("Application de tri automatique des CV", "OpenAI", openai_hors_ue,
+                   "États-Unis" if openai_hors_ue else INCONNU)],
+        destinataires=["OpenAI"], composants_ia=["OpenAI"],
+        acteurs=[Acteur(nom="Candidats", role="personne_concernee"), Acteur(nom="OpenAI", role="inconnu")])
+
+
+def llm_cas2():
+    return Cartographie(
+        finalites=["Aide au diagnostic médical"],
+        donnees=[donnee("Dossiers de patients (symptômes, antécédents)", "sante", pers="Patients")],
+        flux=[flux("Dossiers patients", "Assistant d'aide au diagnostic", False, "France"),
+              flux("Assistant d'aide au diagnostic", "Médecins", False, "France")],
+        destinataires=["Médecins"], composants_ia=["Assistant d'aide au diagnostic"],
+        personnes_vulnerables=True,
+        acteurs=[Acteur(nom="Médecins", role="utilisateur"), Acteur(nom="Patients", role="personne_concernee")],
+        stockage=[Stockage(lieu="Serveur en France", pays="France", donnees=["Dossiers de patients"])],
+        supervision_humaine=SupervisionHumaine(presente="oui", description="Les médecins valident."))
+
+
+def llm_cas3():
+    return Cartographie(
+        finalites=["Génération de résumés de textes publics de la presse"],
+        donnees=[], statut_donnees_personnelles="non_identifiees",
+        flux=[flux("Presse (sources publiques)", "Outil interne", False, "France",
+                   donnees=["Textes publics de la presse"])],
+        destinataires=["Utilisateurs internes"], composants_ia=["Outil de génération de résumés textuels"],
+        decisions_automatisees=False,
+        acteurs=[Acteur(nom="Utilisateurs internes", role="utilisateur")])
+
+
+def llm_cas4(avec_localisation_manquante=True):
+    manq = ["Identité du responsable de traitement", "Volume d'utilisateurs"]
+    if avec_localisation_manquante:
+        manq.append("Localisation exacte des serveurs et pays d'hébergement de l'API Groq")
+    return Cartographie(
+        finalites=["Répondre aux questions des utilisateurs", "Enregistrer les conversations"],
+        donnees=[donnee("Questions et conversations des utilisateurs", "contenu_utilisateur",
+                        pers="Utilisateurs du chatbot")],
+        flux=[flux("Utilisateurs", "Chatbot de support client"),
+              flux("Chatbot de support client", "API Groq"),
+              flux("API Groq", "Chatbot de support client"),
+              flux("Chatbot de support client", "Système d'enregistrement / Stockage")],
+        destinataires=["API Groq (fournisseur du modèle IA)"], composants_ia=["API Groq"],
+        composants_ia_detail=[ComposantIA(nom="API Groq", fournisseur="Groq")],
+        acteurs=[Acteur(nom="Utilisateurs du chatbot", role="personne_concernee"),
+                 Acteur(nom="Utilisateurs du chatbot", role="utilisateur"),
+                 Acteur(nom="Groq", role="inconnu")],
+        informations_manquantes=manq)
+
+
+def llm_cas5(parents_faux=False):
+    return Cartographie(
+        finalites=["Prévenir le décrochage scolaire"],
+        donnees=[donnee("Notes", "autre", pers="Élèves"), donnee("Absences", "autre", pers="Élèves"),
+                 donnee("Messages des élèves", "contenu_utilisateur", pers="Élèves mineurs"),
+                 donnee("Adresses email", "contact", pers="Élèves")],
+        flux=[flux("Plateforme", "Modèle de langage (Fournisseur américain)", None, INCONNU, "a_verifier"),
+              flux("Plateforme", "Base de données (France)", False, "France"),
+              flux("Plateforme", "Conseillers pédagogiques"),
+              flux("Plateforme", "Parents des élèves", False if parents_faux else None,
+                   "France" if parents_faux else INCONNU)],
+        destinataires=["Conseillers pédagogiques", "Parents d'élèves", "Fournisseur américain du modèle de langage"],
+        composants_ia=["Modèle de langage"],
+        decisions_automatisees=True, grande_echelle=True, personnes_vulnerables=True,
+        acteurs=[Acteur(nom="Rectorat", role="responsable_traitement"),
+                 Acteur(nom="Élèves mineurs", role="personne_concernee"),
+                 Acteur(nom="Parents d'élèves", role="destinataire")],
+        stockage=[Stockage(lieu="Base de données (France)", pays="France", donnees=["Notes"])])
+
+
+# --- Scénario 1 : hébergement aux États-Unis ------------------------------------------------
+def test_s1_hors_ue_conserve_car_la_phrase_relie_openai_aux_etats_unis(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(1), llm_cas1())
+    openai = [f for f in r.flux if f.destination == "OpenAI"][0]
+    assert openai.hors_ue is True and openai.statut_transfert == "confirme"
+
+
+def test_s1_localisation_hors_ue_n_est_pas_un_transfert_qualifie(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(1), llm_cas1())
+    assert a_manquante(r, "Flux hors UE établi : qualification du transfert")
+
+
+def test_s1_flux_candidats_vers_application_n_est_pas_localise_par_l_hebergement(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(1), llm_cas1())
+    assert r.flux[0].hors_ue is None
+
+
+def test_s1_hors_ue_true_sans_lien_dans_la_phrase_est_remis_a_none(monkeypatch):
+    """Hébergement US déclaré, mais le fournisseur cité est à Paris : pas de hors UE pour lui."""
+    d = DescriptionSysteme(nom="Systeme", pays_hebergement="États-Unis",
+                           description="Les CV sont hébergés aux États-Unis. Le tri utilise Mistral AI, société installée à Paris.")
+    sortie = Cartographie(finalites=["Tri des CV"], flux=[flux("Systeme", "Mistral AI", True, "États-Unis")])
+    r = passer_par_agent1(monkeypatch, d, sortie)
+    f = r.flux[0]
+    assert f.hors_ue is None and f.destination_pays == INCONNU and f.statut_transfert == "a_verifier"
+    assert not r.a_transferts_hors_ue
+
+
+# --- Scénario 2 : santé + validation médicale ------------------------------------------------
+def test_s2_sante_et_validation_medicale_conservees(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(2), llm_cas2())
+    assert [d.categorie for d in r.donnees] == ["sante"] and r.a_donnees_sensibles
+    assert r.supervision_humaine.presente == "oui"
+    assert r.decisions_automatisees is None
+
+
+def test_s2_un_patient_n_est_pas_automatiquement_vulnerable(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(2), llm_cas2())
+    assert r.personnes_vulnerables is None
+
+
+def test_s2_hebergement_france_localise_le_composant_pas_les_medecins(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(2), llm_cas2())
+    par_dest = {f.destination: f.hors_ue for f in r.flux}
+    assert par_dest["Assistant d'aide au diagnostic"] is False
+    assert par_dest["Médecins"] is None
+
+
+# --- Scénario 3 : textes publics, aucune donnée personnelle ---------------------------------
+def test_s3_flux_technique_conserve_sans_donnee_personnelle(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(3), llm_cas3())
+    assert r.donnees == [] and r.statut_donnees_personnelles == "non_identifiees"
+    assert len(r.flux) == 1 and r.flux[0].donnees == ["Textes publics de la presse"]
+    assert r.decisions_automatisees is False
+    assert not a_manquante(r, "Confirmer si les données")
+
+
+def test_s3_flux_technique_hors_ue_n_est_pas_un_transfert_de_donnees_personnelles(monkeypatch):
+    d = DescriptionSysteme(
+        nom="Systeme", pays_hebergement="France",
+        description="Outil qui envoie des textes publics de la presse à un service de traduction situé aux États-Unis, "
+                    "sans aucune donnée personnelle.")
+    sortie = Cartographie(finalites=["Traduction"], statut_donnees_personnelles="non_identifiees",
+                          flux=[flux("Systeme", "Service de traduction", True, "États-Unis",
+                                     donnees=["Textes publics"])])
+    r = passer_par_agent1(monkeypatch, d, sortie)
+    assert r.flux[0].hors_ue is True           # la localisation est un fait de la description
+    assert r.a_transferts_hors_ue is False     # mais aucun transfert de données personnelles
+
+
+# --- Scénario 4 : Groq sans localisation ----------------------------------------------------
+def test_s4_fournisseur_identifie_ne_prouve_pas_la_localisation(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(4), llm_cas4())
+    assert len(r.flux) == 4
+    assert all(f.hors_ue is None and f.destination_pays == INCONNU for f in r.flux)
+    assert not r.a_transferts_hors_ue
+
+
+def test_s4_localisation_du_fournisseur_toujours_signalee_meme_si_le_llm_l_oublie(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(4), llm_cas4(avec_localisation_manquante=False))
+    assert a_manquante(r, "Localisation du destinataire « API Groq »")
+
+
+def test_s4_groq_n_est_pas_qualifie_sous_traitant_et_double_role_conserve(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(4), llm_cas4())
+    roles = {(a.nom, a.role) for a in r.acteurs}
+    assert ("Groq", "inconnu") in roles
+    assert ("Utilisateurs du chatbot", "personne_concernee") in roles
+    assert ("Utilisateurs du chatbot", "utilisateur") in roles
+
+
+def test_s4_contenu_des_conversations_signale_comme_donnee_personnelle_a_confirmer(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(4), llm_cas4())
+    assert a_manquante(r, "Confirmer si les données « Questions et conversations")
+
+
+# --- Scénario 5 : élèves mineurs et alertes automatiques ------------------------------------
+def test_s5_indices_etayes_par_la_description_sont_conserves(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(5), llm_cas5())
+    assert r.personnes_vulnerables is True          # « élèves mineurs »
+    assert r.grande_echelle is True                  # « plusieurs milliers d'élèves » = indice
+    assert r.decisions_automatisees is True          # « envoie automatiquement une alerte »
+
+
+def test_s5_action_automatisee_n_est_pas_qualifiee_art_22(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(5), llm_cas5())
+    assert a_manquante(r, "Art. 22 RGPD")
+    assert a_manquante(r, "Grande échelle : indice relevé")
+
+
+def test_s5_fournisseur_americain_et_parents_non_localises(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(5), llm_cas5(parents_faux=True))
+    par_dest = {f.destination: f.hors_ue for f in r.flux}
+    assert par_dest["Parents des élèves"] is None
+    assert par_dest["Modèle de langage (Fournisseur américain)"] is None
+    assert par_dest["Base de données (France)"] is False   # phrase « base en France »
+    assert not r.a_transferts_hors_ue
+
+
+def test_s5_les_vrais_vrais_sans_indice_repassent_a_none(monkeypatch):
+    d = DescriptionSysteme(nom="Systeme", description="Plateforme qui calcule un score de risque pour chaque élève.")
+    sortie = Cartographie(finalites=["Score"], decisions_automatisees=True, grande_echelle=True,
+                          personnes_vulnerables=True)
+    r = passer_par_agent1(monkeypatch, d, sortie)
+    assert (r.decisions_automatisees, r.grande_echelle, r.personnes_vulnerables) == (None, None, None)
+
+
+# --- Détecteurs : preuves, négations, contradictions ----------------------------------------
+@pytest.mark.parametrize("texte,attendu", [
+    ("Le système envoie automatiquement une alerte aux parents au-delà d'un seuil.", True),
+    ("Le système calcule un score de risque pour chaque élève.", None),
+    ("Le système génère automatiquement des résumés de textes.", None),
+    ("Le système envoie automatiquement un e-mail de confirmation.", None),
+    ("Aucune décision automatisée n'est prise.", False),
+    ("Aucune décision automatisée n'est prise. Le système rejette automatiquement les CV.", None),
+])
+def test_detecteur_decisions(texte, attendu):
+    assert c._detecter_decisions(texte) is attendu
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("Plusieurs milliers d'élèves sont concernés.", True),
+    ("Le service compte 300 000 clients.", True),
+    ("Le dépôt contient des milliers de lignes de code.", None),
+    ("Traitement à petite échelle.", False),
+])
+def test_detecteur_grande_echelle(texte, attendu):
+    assert c._detecter_grande_echelle(texte) is attendu
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("Le dispositif concerne des élèves mineurs.", True),
+    ("Le service ne cible pas les enfants.", False),
+    ("Les patients consultent leur dossier.", None),
+    ("Le service ne cible pas les enfants. Il concerne des mineurs de 15 ans.", None),
+])
+def test_detecteur_vulnerables(texte, attendu):
+    assert c._detecter_personnes_vulnerables(texte) is attendu
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("Les médecins valident chaque proposition avant décision.", "oui"),
+    ("La supervision humaine est absente.", "non"),
+    ("La supervision humaine est absente. Un recruteur valide chaque décision.", "inconnu"),
+    ("Aucune décision n'est prise sans validation humaine.", "oui"),
+    ("Le système classe les candidatures.", "inconnu"),
+])
+def test_detecteur_supervision(texte, attendu):
+    assert c._detecter_supervision(texte).presente == attendu
+
+
+# --- Intégration LangGraph --------------------------------------------------------------------
+@pytest.mark.parametrize("i,sortie", [(1, llm_cas1), (2, llm_cas2), (3, llm_cas3), (4, llm_cas4), (5, llm_cas5)])
+def test_pipeline_langgraph_complet_avec_une_cartographie_realiste(i, sortie, monkeypatch, sans_fichiers):
+    """Agent 1 (sortie simulée + garde-fous réels) puis Agents 2, 3, 4 et Critique en mode simulé."""
+    monkeypatch.setattr(c, "_mock", lambda description: sortie())
+    etat = auditer(desc(i))
+    assert etat.erreur is None
+    assert etat.cartographie is not None and etat.base_legale is not None
+    assert etat.evaluation is not None and etat.aipd is not None

@@ -234,8 +234,9 @@ def _brouillon_mock(etat: EtatAudit, imparfait: bool) -> AIPD:
     risques = "\n".join(
         f"- {LIBELLES_RISQUE[r.type]} : gravité {r.gravite}/4, vraisemblance {r.vraisemblance}/4, "
         f"niveau {r.niveau}. Mesures : {', '.join(r.mesures)}." for r in ev.proposition.risques)
-    transfert = (" Des transferts hors de l'Union européenne ont lieu : ils doivent être encadrés "
-                 "(art. 44 RGPD et suivants, clauses contractuelles types ou décision d'adéquation)."
+    transfert = (" Au moins un flux est localisé hors de l'Union européenne : la qualification du transfert "
+                 "et son encadrement doivent être analysés (art. 44 RGPD et suivants, clauses contractuelles "
+                 "types ou décision d'adéquation)."
                  if c.a_transferts_hors_ue else "")
     obligation = "obligatoire" if ev.aipd_obligatoire else "non obligatoire mais recommandée"
 
