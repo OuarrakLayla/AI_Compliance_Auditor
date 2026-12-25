@@ -1117,6 +1117,17 @@ def _garde_fous(
                 maj_flux["statut_transfert"] = "a_verifier"
                 manquantes.append(f"Localisation du destinataire « {f.destination} »")
             f = f.model_copy(update=maj_flux)
+
+        # Localisation inconnue mais pays affirmé : même exigence de preuve.
+        elif (
+            description is not None
+            and f.hors_ue is None
+            and not _est_inconnu(f.destination_pays)
+            and not _localisation_etayee(
+                f.model_copy(update={"hors_ue": h.pays_hors_ue_confirme(f.destination_pays)}),
+                texte, description.pays_hebergement or "", propres)
+        ):
+            f = f.model_copy(update={"destination_pays": INCONNU})
         flux_corriges.append(f)
 
     cartographie = cartographie.model_copy(

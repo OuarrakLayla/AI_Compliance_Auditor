@@ -439,3 +439,15 @@ def test_s5_localisation_du_stockage(monkeypatch, destination, attendu):
                           flux=[flux("Plateforme", destination, False, "France")])
     r = passer_par_agent1(monkeypatch, desc(5), sortie)
     assert r.flux[0].hors_ue is attendu
+
+
+@pytest.mark.parametrize("destination,attendu", [
+    ("Plateforme EduScore", INCONNU),      # observé : « France » sur le retour du modèle
+    ("Parents", INCONNU),
+    ("Base de données", "France"),         # « stockées dans une base en France »
+])
+def test_s5_pays_affirme_avec_hors_ue_inconnu(monkeypatch, destination, attendu):
+    sortie = Cartographie(finalites=["Score"],
+                          flux=[flux("Modèle de langage", destination, None, "France")])
+    r = passer_par_agent1(monkeypatch, desc(5), sortie)
+    assert r.flux[0].destination_pays == attendu and r.flux[0].hors_ue is None
