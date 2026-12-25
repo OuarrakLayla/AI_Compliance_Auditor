@@ -451,3 +451,82 @@ def test_s5_pays_affirme_avec_hors_ue_inconnu(monkeypatch, destination, attendu)
                           flux=[flux("Modèle de langage", destination, None, "France")])
     r = passer_par_agent1(monkeypatch, desc(5), sortie)
     assert r.flux[0].destination_pays == attendu and r.flux[0].hors_ue is None
+
+
+# --- Fournisseur externe non localisé : vérifier les art. 44 à 49 sans conclure ---------------
+def llm_externe(destination, fournisseur=None):
+    return Cartographie(
+        finalites=["Service"],
+        donnees=[donnee("Données des personnes", "contenu_utilisateur")],
+        flux=[flux("Personnes", "Plateforme"), flux("Plateforme", destination)],
+        composants_ia_detail=[ComposantIA(nom=destination, fournisseur=fournisseur)] if fournisseur else [])
+
+
+@pytest.mark.parametrize("i,destination,fournisseur", [
+    (4, "API Groq", "Groq"),
+    (5, "Modèle de langage (Fournisseur américain)", None),
+    (5, "Modèle de langage", "Fournisseur américain"),
+])
+def test_s4_s5_fournisseur_non_localise_transfert_a_verifier(monkeypatch, i, destination, fournisseur):
+    r = passer_par_agent1(monkeypatch, desc(i), llm_externe(destination, fournisseur))
+    collecte, externe = r.flux
+    assert collecte.statut_transfert == "confirme"          # autre flux inchangé
+    assert externe.destination == destination               # le flux reste recensé
+    assert externe.statut_transfert == "a_verifier"
+    assert externe.hors_ue is None and externe.destination_pays == INCONNU
+    assert r.transferts_a_verifier and not r.a_transferts_hors_ue
+    assert a_manquante(r, f"Flux vers « {destination} »")
+
+
+def llm_cas5_confirme():
+    """Cas observé avec Gemini : flux vers le fournisseur « confirme », localisation inconnue."""
+    sortie = llm_cas5()
+    sortie.flux[0].statut_transfert = "confirme"
+    return sortie
+
+
+@pytest.mark.parametrize("sortie", [llm_cas4, llm_cas5_confirme])
+def test_s4_s5_l_agent2_recherche_les_articles_44_a_49(sortie, monkeypatch, sans_fichiers):
+    from agents import verificateur_base_legale as v
+
+    requetes = []
+    origine = v.rechercher
+
+    def espion(q, **kw):
+        requetes.append(q)
+        return origine(q, **kw)
+
+    monkeypatch.setattr(v, "rechercher", espion)
+    monkeypatch.setattr(c, "_mock", lambda description: sortie())
+    etat = auditer(desc(4 if sortie is llm_cas4 else 5))
+
+    assert etat.erreur is None
+    assert any("articles 44 à 49" in q for q in requetes)
+    assert any(s.source == "RGPD" and s.article in {f"Art. {n}" for n in range(44, 50)}
+               for s in etat.base_legale.sources)
+    assert etat.base_legale.transferts_encadres is None
+    assert not etat.cartographie.a_transferts_hors_ue
+    assert etat.critiques[-1].erreurs_deterministes == []
+
+
+@pytest.mark.parametrize("destination,fournisseur", [
+    ("Conseillers pédagogiques", None),
+    ("Parents", None),
+    ("Base de données", None),
+    ("Modèle interne", "Équipe interne"),
+])
+def test_destination_non_externe_inchangee(monkeypatch, destination, fournisseur):
+    r = passer_par_agent1(monkeypatch, desc(5), llm_externe(destination, fournisseur))
+    assert r.flux[1].statut_transfert == "confirme" and not r.transferts_a_verifier
+
+
+def test_fournisseur_sans_donnee_personnelle_non_concerne(monkeypatch):
+    sortie = llm_cas3()
+    sortie.flux = [flux("Outil interne", "Fournisseur du modèle")]
+    r = passer_par_agent1(monkeypatch, desc(3), sortie)
+    assert r.flux[0].statut_transfert == "confirme" and not r.transferts_a_verifier
+
+
+def test_fournisseur_localise_hors_ue_reste_confirme(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(1), llm_cas1())
+    assert r.flux[1].hors_ue is True and r.flux[1].statut_transfert == "confirme"

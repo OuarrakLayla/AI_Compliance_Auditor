@@ -834,6 +834,34 @@ def _noms_propres(cartographie: Cartographie, description: DescriptionSysteme) -
     return {n for n in noms if n and not h.fournisseurs_hors_ue(n)}
 
 
+def _fournisseur_externe(destination: str, cartographie: Cartographie, organisation: str) -> bool:
+    """Vrai si la destination désigne un fournisseur externe. Ne dit rien de sa localisation.
+
+    Indices : « fournisseur » ou « prestataire » dans le nom, fournisseur connu, ou composant
+    d'IA dont le fournisseur est nommé et n'est ni interne ni l'organisation elle-même.
+    """
+
+    nom = h.norm(destination).strip()
+
+    if "interne" in nom:
+        return False
+
+    if re.search(r"\b(?:fournisseur|prestataire)\b", nom) or h.fournisseurs_hors_ue(destination):
+        return True
+
+    for composant in cartographie.composants_ia_detail:
+        fournisseur = h.norm(composant.fournisseur).strip()
+        if (
+            h.norm(composant.nom).strip() == nom
+            and not _est_inconnu(composant.fournisseur)
+            and "interne" not in fournisseur
+            and fournisseur not in h.norm(organisation)
+        ):
+            return True
+
+    return False
+
+
 def _localisation_etayee(
     flux: Flux,
     texte: str,
@@ -1128,6 +1156,21 @@ def _garde_fous(
                 texte, description.pays_hebergement or "", propres)
         ):
             f = f.model_copy(update={"destination_pays": INCONNU})
+
+        # Fournisseur externe non localisé : le flux reste recensé et hors_ue reste None,
+        # mais la question du transfert (art. 44 à 49) est à vérifier.
+        if (
+            description is not None
+            and f.hors_ue is None
+            and cartographie.statut_donnees_personnelles != "non_identifiees"
+            and not _sans_donnee_personnelle_declaree(texte)
+            and _fournisseur_externe(f.destination, cartographie, description.organisation)
+        ):
+            f = f.model_copy(update={"statut_transfert": "a_verifier"})
+            manquantes.append(
+                f"Flux vers « {f.destination} » : localisation inconnue ; vérifier s'il existe "
+                "un transfert hors UE (art. 44 à 49 RGPD)"
+            )
         flux_corriges.append(f)
 
     cartographie = cartographie.model_copy(
