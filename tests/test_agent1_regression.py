@@ -379,3 +379,63 @@ def test_agent3_ne_dit_pas_absente_quand_un_indice_existe(monkeypatch):
     etat = EtatAudit(entree=desc(5), cartographie=r)
     lignes = [i for i in informations_insuffisantes(etat) if "traitement à grande échelle" in i]
     assert len(lignes) == 1 and "à qualifier" in lignes[0] and "absente" not in lignes[0]
+
+
+# --- Écarts observés dans la trace réelle du scénario 5 (25/12) -----------------------------
+def llm_cas5_trace():
+    """Extrait fidèle des champs utiles de la réponse réelle de gemini-3.5-flash."""
+    base = ["Notes", "Absences", "Messages des élèves"]
+    return Cartographie(
+        finalites=["Calcul d'un score de risque de décrochage"],
+        donnees=[donnee("Notes", "autre"), donnee("Absences", "autre"),
+                 donnee("Messages des élèves", "contenu_utilisateur"),
+                 donnee("Adresses email", "contact")],
+        flux=[flux("Plateforme EduScore", "Modèle de langage (Fournisseur américain)", donnees=base),
+              flux("Plateforme EduScore", "Conseillers pédagogiques",
+                   donnees=["Score de risque de décrochage"])],
+        destinataires=["Fournisseur américain (sous-traitant du modèle de langage)"],
+        sorties=["Score de risque de décrochage", "Alerte automatique envoyée aux parents"])
+
+
+def test_s5_le_score_est_ajoute_aux_donnees(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(5), llm_cas5_trace())
+    scores = [d for d in r.donnees if "Score" in d.nom]
+    assert len(scores) == 1 and scores[0].statut_identification == "a_confirmer"
+    assert r.statut_donnees_personnelles == "a_confirmer"
+
+
+def test_s5_score_deja_present_non_duplique(monkeypatch):
+    sortie = llm_cas5_trace()
+    sortie.donnees.append(donnee("Score de risque", "autre"))
+    r = passer_par_agent1(monkeypatch, desc(5), sortie)
+    assert len([d for d in r.donnees if "Score" in d.nom]) == 1
+
+
+def test_score_non_ecrit_dans_la_description_n_est_pas_ajoute(monkeypatch):
+    d = DescriptionSysteme(nom="S", description="La plateforme collecte les notes des utilisateurs.")
+    r = passer_par_agent1(monkeypatch, d, llm_cas5_trace())
+    assert not any("Score" in x.nom for x in r.donnees)
+
+
+def test_s5_contenu_envoye_au_modele_signale_a_confirmer(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(5), llm_cas5_trace())
+    assert a_manquante(r, "Données effectivement transmises à « Modèle de langage")
+    assert not a_manquante(r, "Données effectivement transmises à « Conseillers")
+
+
+def test_s5_destinataire_sans_qualification_de_sous_traitant(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(5), llm_cas5_trace())
+    assert r.destinataires == ["Fournisseur américain"]
+
+
+@pytest.mark.parametrize("destination,attendu", [
+    ("Stockage", False),
+    ("Base PostgreSQL", False),
+    ("Stockage chez le fournisseur", None),
+    ("Parents", None),
+])
+def test_s5_localisation_du_stockage(monkeypatch, destination, attendu):
+    sortie = Cartographie(finalites=["Score"],
+                          flux=[flux("Plateforme", destination, False, "France")])
+    r = passer_par_agent1(monkeypatch, desc(5), sortie)
+    assert r.flux[0].hors_ue is attendu

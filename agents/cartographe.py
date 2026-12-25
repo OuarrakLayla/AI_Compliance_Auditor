@@ -117,6 +117,13 @@ RÈGLES DE REMPLISSAGE
   personnes (médecins, parents, candidats) ni un fournisseur externe. Un fournisseur
   identifié ne prouve pas son pays : hors_ue = null.
 - Pour une information textuelle inconnue, écris exactement "Non précisée".
+- donnees : inclus aussi les données calculées sur des personnes (score, classement,
+  profil) citées dans la description, et pas seulement les données collectées.
+- flux : inclus les flux de collecte vers le système quand la collecte est décrite.
+  N'invente pas la source : si elle n'est pas écrite, origine = "Non précisée".
+- Si la description ne dit pas quelles données reçoit un modèle ou un fournisseur,
+  ne les présente pas comme certaines : signale-le dans informations_manquantes.
+- destinataires : n'ajoute pas de rôle juridique (sous-traitant…) non écrit.
 
 INFORMATIONS MANQUANTES
 
@@ -857,6 +864,22 @@ def _localisation_etayee(
     ):
         return True
 
+    # Lieu de stockage interne (« Stockage », « Base PostgreSQL ») : la phrase peut
+    # dire « les données sont stockées en France » sans reprendre ce nom.
+    if (
+        flux.hors_ue is False
+        and pays
+        and not _est_inconnu(pays)
+        and re.match(r"(?:base|stockage|serveur|entrepot)\b", destination)
+        and not _DESTINATION_IA.search(destination)
+        and not h.fournisseurs_hors_ue(destination)
+        and any(
+            re.search(r"\b(?:stocke|conserve)\w*", p) and pays in _NON_UE.sub("", p)
+            for p in _phrases(texte)
+        )
+    ):
+        return True
+
     mots = [destination] + [m for m in re.findall(r"[a-z]{5,}", destination)]
 
     for phrase in _phrases(texte):
@@ -892,6 +915,43 @@ def _sans_donnee_personnelle_declaree(texte: str) -> bool:
     )
 
 
+_DESTINATION_IA = re.compile(r"\b(?:fournisseur|prestataire|modele|api)\b")
+
+
+def _ajouter_score(cartographie: Cartographie, texte: str) -> list[DonneeTraitee]:
+    """Ajoute à `donnees` un score que le LLM n'a placé que dans les flux ou les sorties.
+
+    Conditions : « score » est écrit dans la description, d'autres données sont
+    recensées, et aucune d'elles n'est déjà un score.
+    """
+
+    donnees = list(cartographie.donnees)
+
+    if (
+        not donnees
+        or cartographie.statut_donnees_personnelles == "non_identifiees"
+        or not re.search(r"\bscores?\b", h.norm(texte))
+        or any("score" in h.norm(d.nom) for d in donnees)
+    ):
+        return donnees
+
+    candidats = list(cartographie.sorties) + [n for f in cartographie.flux for n in f.donnees]
+
+    for nom in candidats:
+        if h.norm(nom).startswith("score"):
+            donnees.append(DonneeTraitee(
+                nom=nom,
+                categorie="autre",
+                personnes_concernees=INCONNU,
+                source="Calculée par le système",
+                justification="Score mentionné dans la description (donnée dérivée).",
+                statut_identification="a_confirmer",
+            ))
+            break
+
+    return donnees
+
+
 def _informations_a_qualifier(cartographie: Cartographie, texte: str) -> list[str]:
     """Informations que le code exige de signaler quand le LLM les a affirmées ou oubliées.
 
@@ -913,6 +973,14 @@ def _informations_a_qualifier(cartographie: Cartographie, texte: str) -> list[st
             "Flux hors UE établi : qualification du transfert (exportateur, importateur, "
             "art. 44 RGPD et suivants) et garanties à documenter"
         )
+
+    # Ce qu'un modèle ou un fournisseur reçoit réellement est rarement écrit.
+    for f in cartographie.flux:
+        if f.donnees and (
+            _DESTINATION_IA.search(h.norm(f.destination))
+            or h.fournisseurs_hors_ue(f.destination)
+        ):
+            infos.append(f"Données effectivement transmises à « {f.destination} » : à confirmer")
 
     # Action ou décision automatisée ≠ décision relevant de l'art. 22.
     if cartographie.decisions_automatisees is True:
@@ -995,6 +1063,15 @@ def _garde_fous(
     # Pas d'entrées de remplissage : « Non précisée » n'est ni un destinataire ni un acteur.
     destinataires = [d for d in cartographie.destinataires if not _est_inconnu(d)]
 
+    # Même règle que pour les acteurs : pas de rôle « sous-traitant » non écrit.
+    if description is not None and not h.contient(
+        texte, "sous-traitant", "sous traitant", "prestataire"
+    ):
+        destinataires = [
+            re.sub(r"\s*\([^)]*sous[- ]traitant[^)]*\)", "", d, flags=re.IGNORECASE)
+            for d in destinataires
+        ]
+
     organisation = h.norm(description.organisation) if description else ""
     acteurs = []
 
@@ -1053,6 +1130,10 @@ def _garde_fous(
     )
 
     if description is not None:
+        cartographie = cartographie.model_copy(
+            update={"donnees": _ajouter_score(cartographie, texte)}
+        )
+
         cartographie = exiger_preuves(
             cartographie, description,
             decisions=_detecter_decisions(texte),
