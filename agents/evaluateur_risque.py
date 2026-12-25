@@ -20,6 +20,7 @@ Limites assumées (à citer dans le rapport / la soutenance) :
 import re
 
 import config
+from agents.preuves import INFO_INDICE_ECHELLE
 from agents import heuristiques as h
 from core.llm import appeler_json
 from schemas.audit import (CriteresG29, EtatAudit, EvaluationRisque, Extrait, PropositionRisque, RisqueCNIL)
@@ -195,7 +196,9 @@ def informations_insuffisantes(etat: EtatAudit) -> list[str]:
     for champ, libelle in (("grande_echelle", "traitement à grande échelle"),
                            ("personnes_vulnerables", "présence de personnes vulnérables"),
                            ("decisions_automatisees", "décisions automatisées")):
-        if getattr(c, champ) is None:
+        if champ == "grande_echelle" and INFO_INDICE_ECHELLE in c.informations_manquantes:
+            infos.append(f"Critère G29 « {libelle} » à qualifier : indice présent dans la description")
+        elif getattr(c, champ) is None:
             infos.append(f"Critère G29 « {libelle} » non établi : information absente de la description")
     a_verifier = [f for f in c.flux if f.statut_transfert == "a_verifier"]
     if a_verifier:

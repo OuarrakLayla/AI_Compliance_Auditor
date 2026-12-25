@@ -233,7 +233,7 @@ def test_s4_contenu_des_conversations_signale_comme_donnee_personnelle_a_confirm
 def test_s5_indices_etayes_par_la_description_sont_conserves(monkeypatch):
     r = passer_par_agent1(monkeypatch, desc(5), llm_cas5())
     assert r.personnes_vulnerables is True          # « élèves mineurs »
-    assert r.grande_echelle is True                  # « plusieurs milliers d'élèves » = indice
+    assert r.grande_echelle is None                  # « plusieurs milliers d'élèves » = indice seulement
     assert r.decisions_automatisees is True          # « envoie automatiquement une alerte »
 
 
@@ -344,3 +344,38 @@ def test_vague_avec_flux_hors_ue_etabli_n_est_pas_ecarte_a_tort(monkeypatch):
 def test_non_identifiees_conserve_quand_l_absence_est_declaree(monkeypatch):
     r = passer_par_agent1(monkeypatch, desc(3), llm_cas3())
     assert r.statut_donnees_personnelles == "non_identifiees"
+
+# --- Gemini renvoie None alors que la preuve est écrite (observé sur le scénario 5) ----------
+def test_cas5_llm_prudent_les_preuves_explicites_sont_retablies(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(5), Cartographie(finalites=["Score"]))
+    assert r.decisions_automatisees is True
+    assert r.personnes_vulnerables is True
+    assert r.grande_echelle is None
+    assert a_manquante(r, "Art. 22")
+    assert a_manquante(r, "Grande échelle : indice relevé")
+
+
+def test_grande_echelle_explicite_reste_etablie(monkeypatch):
+    d = DescriptionSysteme(nom="S", description="Traitement à grande échelle de données clients.")
+    r = passer_par_agent1(monkeypatch, d, Cartographie(finalites=["Suivi"], grande_echelle=True))
+    assert r.grande_echelle is True
+
+
+@pytest.mark.parametrize("texte", [
+    "L'outil corrige des erreurs mineures dans les factures.",
+    "Un incident mineur déclenche un ticket.",
+    "L'application aide les patients et les élèves.",
+])
+def test_pas_de_vulnerabilite_inventee(monkeypatch, texte):
+    d = DescriptionSysteme(nom="S", description=texte)
+    r = passer_par_agent1(monkeypatch, d, Cartographie(finalites=["Suivi"]))
+    assert r.personnes_vulnerables is None
+
+
+def test_agent3_ne_dit_pas_absente_quand_un_indice_existe(monkeypatch):
+    from agents.evaluateur_risque import informations_insuffisantes
+
+    r = passer_par_agent1(monkeypatch, desc(5), Cartographie(finalites=["Score"]))
+    etat = EtatAudit(entree=desc(5), cartographie=r)
+    lignes = [i for i in informations_insuffisantes(etat) if "traitement à grande échelle" in i]
+    assert len(lignes) == 1 and "à qualifier" in lignes[0] and "absente" not in lignes[0]

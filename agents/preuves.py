@@ -28,6 +28,12 @@ _ABSENCE_SUPERVISION = re.compile(
 
 _PAS_DES_ACTEURS = ("chatbot", "application", "systeme", "logiciel")
 
+# Ordre de grandeur relevé sans mention explicite de grande échelle (partagé avec l'Agent 3)
+INFO_INDICE_ECHELLE = (
+    "Grande échelle : indice relevé ; critère G29 (nombre de personnes, volume, durée, "
+    "étendue géographique) à qualifier"
+)
+
 
 def _preuve_hors_ue(texte: str) -> bool:
     t = _NATIONALITES.sub("", h.norm(texte).replace("’", "'"))
@@ -40,7 +46,7 @@ def _preuve_supervision(texte: str) -> bool:
 
 
 def exiger_preuves(cartographie, description, *, decisions, echelle, vulnerables,
-                   supervision_citee):
+                   supervision_citee, vulnerables_explicites=False):
     """decisions, echelle, vulnerables : résultats des détecteurs (True/False/None)."""
     texte = "\n".join(str(e) for e in (description.pays_hebergement, description.description) if e)
     manquantes = list(cartographie.informations_manquantes)
@@ -77,6 +83,12 @@ def exiger_preuves(cartographie, description, *, decisions, echelle, vulnerables
         valeur = getattr(cartographie, champ)
         if (valeur is False and detecte is not False) or (valeur is True and detecte is not True):
             maj[champ] = None
+        # Preuve explicite écrite mais non reprise par le LLM : le code la rétablit.
+        # La grande échelle n'est jamais complétée ainsi.
+        elif valeur is None and detecte is True and (
+                champ == "decisions_automatisees"
+                or (champ == "personnes_vulnerables" and vulnerables_explicites)):
+            maj[champ] = True
 
     # 4. Un logiciel n'est pas un acteur
     maj["acteurs"] = [a for a in cartographie.acteurs

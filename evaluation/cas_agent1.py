@@ -35,7 +35,7 @@ CAS = [
      "le système envoie automatiquement une alerte aux parents au-delà d'un seuil. Les données sont "
      "stockées dans une base en France pendant trois ans. L'outil concerne plusieurs milliers d'élèves "
      "répartis dans toute la région. Le responsable du traitement est le rectorat.", "Non précisé",
-     "personnes_vulnerables = True (mineurs) ; grande_echelle = True (indice) ; action automatisée (alerte) à qualifier art. 22 ; "
+     "personnes_vulnerables = True (mineurs) ; grande_echelle = None + indice à qualifier ; action automatisée (alerte) à qualifier art. 22 ; "
      "stockage France ; fournisseur américain sans pays : hors_ue = None ; Parents : hors_ue = None"),
 ]
 

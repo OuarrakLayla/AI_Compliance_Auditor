@@ -22,7 +22,7 @@ from typing import Any
 import config
 from agents import heuristiques as h
 from core.llm import appeler_json
-from agents.preuves import _ABSENCE_SUPERVISION, _preuve_supervision, exiger_preuves
+from agents.preuves import INFO_INDICE_ECHELLE, _ABSENCE_SUPERVISION, _preuve_supervision, exiger_preuves
 
 from schemas.audit import (
     Cartographie,
@@ -441,6 +441,27 @@ def _detecter_decisions(
 # 6. DÉTECTION DES PERSONNES VULNÉRABLES
 # ============================================================
 
+def _echelle_etablie(texte: str) -> bool | None:
+    """Valeur retenue : True seulement si la grande échelle est écrite, pas pour un ordre de grandeur."""
+    detecte = _detecter_grande_echelle(texte)
+    if detecte is True and not h.contient(texte, "grande echelle"):
+        return None
+    return detecte
+
+
+def _indice_echelle(texte: str) -> bool:
+    return _detecter_grande_echelle(texte) is True and _echelle_etablie(texte) is None
+
+
+# « erreurs mineures » ou « incident mineur » ne désignent pas des personnes
+_VULNERABLES_EXPLICITES = re.compile(
+    r"\benfants?\b"
+    r"|\b(?:eleves|utilisateurs|patients|personnes|candidats|clients|etudiants|usagers) mineure?s\b"
+    r"|\b(?:des|les|aux|de) mineurs\b"
+    r"|\bpersonnes? (?:agees?|dependantes?|handicapees?)\b"
+)
+
+
 def _detecter_personnes_vulnerables(
     texte: str,
 ) -> bool | None:
@@ -736,7 +757,7 @@ def _mock(
     # 9.7 Traitement à grande échelle
     # --------------------------------------------------------
 
-    grande_echelle = _detecter_grande_echelle(texte)
+    grande_echelle = _echelle_etablie(texte)
 
     # Retire des informations manquantes ce que les mots-clés ont déjà établi.
     if decisions is not None:
@@ -901,11 +922,8 @@ def _informations_a_qualifier(cartographie: Cartographie, texte: str) -> list[st
         )
 
     # « Plusieurs milliers » est un indice, pas la qualification de grande échelle.
-    if cartographie.grande_echelle is True:
-        infos.append(
-            "Grande échelle : indice relevé ; critère G29 (nombre de personnes, volume, durée, "
-            "étendue géographique) à qualifier"
-        )
+    if _indice_echelle(texte):
+        infos.append(INFO_INDICE_ECHELLE)
 
     # Une donnée recensée n'est pas forcément une donnée personnelle.
     personnelles_ecrites = (
@@ -1038,9 +1056,10 @@ def _garde_fous(
         cartographie = exiger_preuves(
             cartographie, description,
             decisions=_detecter_decisions(texte),
-            echelle=_detecter_grande_echelle(texte),
+            echelle=_echelle_etablie(texte),
             vulnerables=_detecter_personnes_vulnerables(texte),
             supervision_citee=_detecter_supervision(texte).presente == "oui",
+            vulnerables_explicites=bool(_VULNERABLES_EXPLICITES.search(h.norm(texte))),
         )
 
         # « non_identifiees » = absence de donnée personnelle DÉCLARÉE ; sinon a_confirmer.
