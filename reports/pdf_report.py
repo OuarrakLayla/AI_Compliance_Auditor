@@ -62,9 +62,9 @@ def _tableau(lignes, largeurs, entete=GRIS):
 
 
 def libelle_transferts(c) -> str:
-    """« Oui » seulement si un transfert hors UE est établi ; « À vérifier » si un flux reste à vérifier."""
+    """Une localisation hors UE établie ne qualifie pas le transfert ; « À vérifier » si un flux reste à vérifier."""
     if c.a_transferts_hors_ue:
-        return "Oui"
+        return "Localisation hors UE établie : transfert à qualifier (art. 44 et suivants)"
     a_verifier = bool(getattr(c, "transferts_a_verifier", False)) or any(
         getattr(f, "statut_transfert", None) == "a_verifier" for f in c.flux)
     return "À vérifier" if a_verifier else "Non"

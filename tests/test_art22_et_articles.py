@@ -86,7 +86,7 @@ def test_la_note_ne_declenche_pas_les_controles_du_critique():
 
 
 def test_libelle_transferts():
-    assert pdf.libelle_transferts(NS(a_transferts_hors_ue=True, flux=[])) == "Oui"
+    assert pdf.libelle_transferts(NS(a_transferts_hors_ue=True, flux=[])) == "Localisation hors UE établie : transfert à qualifier (art. 44 et suivants)"
     assert pdf.libelle_transferts(NS(a_transferts_hors_ue=False, flux=[NS(statut_transfert="a_verifier")])) == "À vérifier"
     assert pdf.libelle_transferts(NS(a_transferts_hors_ue=False, flux=[NS(statut_transfert="confirme")])) == "Non"
 
