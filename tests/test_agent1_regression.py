@@ -313,3 +313,34 @@ def test_pipeline_langgraph_complet_avec_une_cartographie_realiste(i, sortie, mo
     assert etat.erreur is None
     assert etat.cartographie is not None and etat.base_legale is not None
     assert etat.evaluation is not None and etat.aipd is not None
+
+
+# --- Description vague (test réel du 25/12 : Gemini avait répondu « non_identifiees ») -------
+def llm_vague(statut="non_identifiees", avec_flux_hors_ue=False):
+    return Cartographie(
+        finalites=[INCONNU], statut_donnees_personnelles=statut,
+        flux=[flux("Systeme", "Service de traduction", True, "États-Unis")] if avec_flux_hors_ue else [],
+        acteurs=[Acteur(nom="Équipe interne", role="utilisateur")],
+        informations_manquantes=["Types de données traitées"])
+
+
+def test_vague_non_identifiees_sans_declaration_devient_a_confirmer(monkeypatch):
+    d = DescriptionSysteme(nom="Systeme", description="Un petit outil pour notre equipe.")
+    r = passer_par_agent1(monkeypatch, d, llm_vague())
+    assert r.statut_donnees_personnelles == "a_confirmer"
+    assert r.finalites == [INCONNU] and r.donnees == [] and r.flux == []
+    assert (r.decisions_automatisees, r.grande_echelle, r.personnes_vulnerables) == (None, None, None)
+    assert r.supervision_humaine.presente == "inconnu"
+
+
+def test_vague_avec_flux_hors_ue_etabli_n_est_pas_ecarte_a_tort(monkeypatch):
+    d = DescriptionSysteme(nom="Systeme", pays_hebergement="France",
+                           description="Un petit outil qui envoie les textes de l'equipe a un service de traduction situe aux Etats-Unis.")
+    r = passer_par_agent1(monkeypatch, d, llm_vague(avec_flux_hors_ue=True))
+    assert r.statut_donnees_personnelles == "a_confirmer"
+    assert r.a_transferts_hors_ue is True
+
+
+def test_non_identifiees_conserve_quand_l_absence_est_declaree(monkeypatch):
+    r = passer_par_agent1(monkeypatch, desc(3), llm_cas3())
+    assert r.statut_donnees_personnelles == "non_identifiees"

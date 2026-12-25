@@ -855,6 +855,22 @@ def _localisation_etayee(
     return False
 
 
+def _sans_donnee_personnelle_declaree(texte: str) -> bool:
+    """Vrai si la description DÉCLARE qu'aucune donnée personnelle n'est traitée."""
+
+    return h.contient(
+        texte,
+        "aucune donnee personnelle",
+        "sans donnee personnelle",
+        "sans aucune donnee personnelle",
+        "pas de donnee personnelle",
+        "ne traite aucune donnee personnelle",
+        "ne traite pas de donnee personnelle",
+        "donnees non personnelles",
+        "donnees anonymes",
+    )
+
+
 def _informations_a_qualifier(cartographie: Cartographie, texte: str) -> list[str]:
     """Informations que le code exige de signaler quand le LLM les a affirmées ou oubliées.
 
@@ -1026,6 +1042,13 @@ def _garde_fous(
             vulnerables=_detecter_personnes_vulnerables(texte),
             supervision_citee=_detecter_supervision(texte).presente == "oui",
         )
+
+        # « non_identifiees » = absence de donnée personnelle DÉCLARÉE ; sinon a_confirmer.
+        if (
+            cartographie.statut_donnees_personnelles == "non_identifiees"
+            and not _sans_donnee_personnelle_declaree(texte)
+        ):
+            cartographie = cartographie.model_copy(update={"statut_donnees_personnelles": "a_confirmer"})
 
         a_qualifier = _informations_a_qualifier(cartographie, texte)
         cartographie = cartographie.model_copy(update={
