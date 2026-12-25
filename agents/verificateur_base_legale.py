@@ -1,4 +1,3 @@
-
 """Agent 2 — Vérificateur-Base-Légale.
 
 Analyse les bases légales des traitements et recherche les obligations
@@ -6,6 +5,8 @@ applicables dans le RGPD et les documents CNIL.
 
 Signature conservée : executer(etat) -> {"base_legale": ...}
 """
+
+import re
 
 import config
 from agents import heuristiques as h
@@ -91,6 +92,23 @@ ANALYSE JURIDIQUE :
   retourne une liste vide.
 - Si un extrait est sans rapport avec la question, ne l'utilise pas
   pour justifier une conclusion.
+
+RÈGLES COMPLÉMENTAIRES (mission d'intérêt public, transferts, décisions automatisées) :
+
+- Mission d'intérêt public (art. 6.1.e) ou obligation légale (art. 6.1.c) : l'article 6,
+  paragraphe 3, exige que le fondement soit défini par le droit de l'Union ou par le droit
+  de l'État membre. Signale que ce texte doit être identifié. Ne l'invente jamais et ne
+  déclare pas la base conforme sans ce texte.
+- Le bloc « Statut des transferts (calculé par le code) » du message utilisateur prévaut sur
+  ta lecture de la description. La nationalité d'un fournisseur (américain, chinois…) ne
+  prouve ni le pays de traitement ni l'hébergement. Si aucune localisation hors UE n'est
+  établie, n'écris pas « transfert hors UE » ni « vers les États-Unis » comme un fait :
+  écris que la localisation est à vérifier et qu'un transfert éventuel est à qualifier
+  (articles 44 à 49), et renseigne transferts_encadres = null.
+- Si le bloc « Décisions automatisées » signale une décision ou une action automatisée,
+  signale l'article 22 comme point à qualifier (effets juridiques ou significatifs,
+  intervention humaine effective) sans conclure, et ne cite l'article que s'il figure
+  dans les extraits.
 
 IMPORTANT :
 
@@ -264,6 +282,213 @@ REQUETES = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# Corrections de l'Agent 2 : art. 6.3, transferts (nationalité ≠ localisation), art. 22
+# ---------------------------------------------------------------------------
+
+REQUETE_ART44 = (
+    "RGPD article 44 principe général applicable aux transferts un transfert de données vers "
+    "un pays tiers ne peut avoir lieu que si les conditions du chapitre V sont respectées"
+)
+REQUETE_ART22 = (
+    "RGPD article 22 décision individuelle automatisée y compris le profilage effet juridique "
+    "intervention humaine"
+)
+REQUETE_ART63 = (
+    "RGPD article 6 paragraphe 3 fondement du traitement défini par le droit de l'Union "
+    "ou le droit de l'État membre mission d'intérêt public obligation légale"
+)
+
+# Indices d'une mission publique ou d'une obligation légale (déclenchent la recherche de l'art. 6.3).
+SIGNAUX_FONDEMENT_JURIDIQUE = (
+    "autorite publique", "service public", "mission d'interet public", "administration",
+    "rectorat", "ministere", "mairie", "commune", "collectivite", "etablissement public",
+    "obligation legale", "loi impose", "academie", "prefecture",
+)
+
+BASES_A_FONDEMENT_JURIDIQUE = ("mission_interet_public", "obligation_legale")
+
+NOTE_ART63 = (
+    "Art. 6.3 RGPD : le texte du droit de l'Union ou du droit national qui fonde cette base "
+    "(mission d'intérêt public ou obligation légale) doit être identifié ; il n'est pas établi "
+    "par la description."
+)
+NOTE_ART22 = (
+    "Art. 22 RGPD : décision ou action automatisée à qualifier (effets juridiques ou "
+    "significatifs, intervention humaine effective) ; non établi par la description."
+)
+NOTE_LOCALISATION = (
+    "Localisation du traitement ou de l'hébergement non établie : un transfert hors UE n'est "
+    "pas confirmé et reste à qualifier (art. 44 à 49 RGPD)."
+)
+
+# Finalités où une action ou décision automatisée est probable (le calcul d'un score seul n'en est pas une).
+MOTS_FINALITE_AUTOMATISEE = (
+    "alerte", "automatique", "automatis", "decision", "classement", "tri ", "profilage", "selection",
+)
+
+# Formulations qui affirment un transfert hors UE comme un fait.
+_TRANSFERT_AFFIRME = re.compile(
+    r"(transferts?)((?: de donn[ée]es)?\s+(?:hors\s+(?:de\s+l['’]\s*)?(?:ue|union europ[ée]enne)"
+    r"|vers\s+(?:les\s+[ÉE]tats-Unis|un\s+pays\s+tiers|le\s+fournisseur\s+(?:am[ée]ricain|[ée]tranger))))",
+    re.IGNORECASE,
+)
+_PRUDENT = re.compile(
+    r"[ée]ventuel|potentiel|possible|[àa] v[ée]rifier|[àa] clarifier|[àa] confirmer|[àa] qualifier|"
+    r"non [ée]tabli|non confirm[ée]|pas confirm[ée]|\bsi\b|sous r[ée]serve|localisation",
+    re.IGNORECASE,
+)
+
+
+# Indices de l'art. 22 utilisés quand l'Agent 1 n'a pas tranché (decisions_automatisees = None).
+_INDICES_ART22 = re.compile(
+    r"\balertes? automatiques?\b"
+    r"|\bdecisions? automati(?:sees?|ques?)\b"
+    r"|\bprofilage\b"
+    r"|\b(?:envoi|envoie|envoient|envoyer|declench\w*|notifi\w*)\s+automatiquement\b[^.;\n]{0,40}\balertes?\b"
+    r"|\balertes?\b[^.;\n]{0,30}\bautomatiquement\b"
+)
+
+
+def _indice_art22(texte: str) -> bool:
+    """Vrai si au moins un indice n'est pas nié. Ne qualifie rien : sert à la recherche seule."""
+
+    t = h.norm(texte)
+
+    for m in _INDICES_ART22.finditer(t):
+        avant = re.split(r"[.;:!?\n]", t[:m.start()])[-1]
+        if (
+            h._mention_nie(t, m.start(), m.end())
+            or re.search(r"\bni\b", avant)
+            or re.match(r"\s*(?:est|sont) (?:exclue?s?|interdite?s?)\b", t[m.end():])
+        ):
+            continue
+        return True
+
+    return False
+
+
+def _statut_transferts(c) -> str:
+    """Résumé calculé par le code : ce que la cartographie établit, et ce qu'elle n'établit pas."""
+
+    hors_ue = [f for f in c.flux if f.hors_ue is True]
+    a_verifier = [f for f in c.flux if f.statut_transfert == "a_verifier" and f.hors_ue is None]
+
+    lignes = []
+    if c.a_transferts_hors_ue:
+        lignes.append("Destination hors UE établie par la description pour : "
+                      + " ; ".join(f"{f.destination} ({f.destination_pays})" for f in hors_ue)
+                      + ". La qualification du transfert (art. 44 s.) reste à faire.")
+    else:
+        lignes.append("Aucune destination hors UE n'est établie par la description.")
+    if a_verifier:
+        lignes.append("Localisation à vérifier pour : " + " ; ".join(f.destination for f in a_verifier) + ".")
+    lignes.append("La nationalité ou le nom d'un fournisseur ne prouve pas où les données sont traitées.")
+    return "\n".join(lignes)
+
+
+def _statut_decisions(c) -> str:
+    if c.decisions_automatisees is True:
+        return ("Une décision ou une action automatisée est mentionnée. Ce n'est pas une qualification "
+                "au titre de l'article 22 (effets juridiques ou significatifs, intervention humaine effective).")
+    if c.decisions_automatisees is False:
+        return "Aucune décision automatisée n'est déclarée."
+    return "Décisions automatisées : information inconnue."
+
+
+def _ajouter(liste: list[str], texte: str) -> None:
+    cle = texte[:12]
+    if not any(x.startswith(cle) for x in liste):
+        liste.append(texte)
+
+
+def _neutraliser(texte: str) -> str:
+    """Remplace « transfert hors UE » par une formulation non affirmative (sauf si déjà prudente)."""
+
+    if not _TRANSFERT_AFFIRME.search(texte) or _PRUDENT.search(texte):
+        return texte
+
+    def _prudent(m: re.Match) -> str:
+        mot = m.group(1)
+        adjectif = "éventuels" if mot.lower().endswith("s") else "éventuel"
+        return f"{mot} {adjectif} (localisation non établie){m.group(2)}"
+
+    return _TRANSFERT_AFFIRME.sub(_prudent, texte)
+
+
+def appliquer_corrections(res: VerificationBaseLegale, etat: EtatAudit) -> VerificationBaseLegale:
+    """Garde-fous déterministes appliqués à la réponse du modèle (idempotents).
+
+    1. Art. 6.3 : une mission d'intérêt public ou une obligation légale exige un texte à identifier.
+    2. Transferts : la nationalité d'un fournisseur ne localise rien ; pas de transfert « confirmé »,
+       pas de transfert « encadré » et pas de « conforme » sans preuve.
+    3. Art. 22 : une décision ou action automatisée est signalée comme point à qualifier.
+    """
+
+    c = etat.cartographie
+    analyse = res.analyse_juridique or LegalAnalysis(obligations=[])
+    transferts_non_resolus = c.a_transferts_hors_ue or c.transferts_a_verifier
+
+    # --- 1. Article 6.3 ---------------------------------------------------------------
+    if any(a.base_legale in BASES_A_FONDEMENT_JURIDIQUE for a in res.analyses):
+        for a in res.analyses:
+            if a.base_legale in BASES_A_FONDEMENT_JURIDIQUE:
+                _ajouter(a.points_attention, NOTE_ART63)
+                if a.conforme is True:
+                    a.conforme = None
+        _ajouter(analyse.missing_information, NOTE_ART63)
+
+    # --- 2. Transferts ------------------------------------------------------------------
+    if transferts_non_resolus:
+        if res.transferts_encadres is True:
+            res.transferts_encadres = None
+        for a in res.analyses:
+            if a.conforme is True:
+                a.conforme = None
+
+    if not c.a_transferts_hors_ue:
+        for a in res.analyses:
+            a.justification = _neutraliser(a.justification)
+            a.points_attention = [_neutraliser(p) for p in a.points_attention]
+        analyse.missing_information = [_neutraliser(m) for m in analyse.missing_information]
+        analyse.general_observations = [_neutraliser(o) for o in analyse.general_observations]
+
+        for o in analyse.obligations:
+            if (
+                o.regulation.upper().startswith("RGPD")
+                and re.search(r"\b(44|45|46|47|48|49)\b", o.reference)
+                and h.norm(o.status) == "applicable"
+            ):
+                o.status = "à vérifier"
+
+        # Un pays cité par le modèle, absent de la description et des flux : il vient de la nationalité.
+        textes = [res.exception_art9 or ""]
+        for a in res.analyses:
+            textes += [a.justification, *a.points_attention]
+        textes += analyse.missing_information + analyse.general_observations
+        textes += [f"{o.obligation} {o.justification}" for o in analyse.obligations]
+
+        cites = {h.norm(p) for p in h.pays_hors_ue(" ".join(textes))}
+        etablis = {h.norm(p) for p in h.pays_hors_ue(f"{etat.entree.description} {etat.entree.pays_hebergement}")}
+        etablis |= {h.norm(f.destination_pays) for f in c.flux if f.hors_ue is True}
+        if cites - etablis:
+            _ajouter(analyse.general_observations, NOTE_LOCALISATION)
+
+    if c.transferts_a_verifier and not c.a_transferts_hors_ue:
+        _ajouter(analyse.missing_information, NOTE_LOCALISATION)
+
+    # --- 3. Article 22 ---------------------------------------------------------------------
+    if c.decisions_automatisees is True:
+        cibles = [a for a in res.analyses if any(m in h.norm(a.finalite) for m in MOTS_FINALITE_AUTOMATISEE)]
+        for a in cibles or res.analyses:
+            if not any("22" in p and "art" in h.norm(p) for p in a.points_attention):
+                a.points_attention.append(NOTE_ART22)
+        _ajouter(analyse.missing_information, NOTE_ART22)
+
+    res.analyse_juridique = analyse
+    return res
+
+
 def executer(etat: EtatAudit) -> dict:
     """Exécute l'analyse de l'Agent 2."""
 
@@ -294,6 +519,20 @@ def executer(etat: EtatAudit) -> dict:
             )
         )
 
+    # Art. 44 lui-même (principe général) : les recherches ci-dessus remontent surtout 45, 46 et 49.
+    if c.a_transferts_hors_ue or c.transferts_a_verifier:
+        extraits.extend(rechercher(REQUETE_ART44, k=2))
+
+    # Art. 22 : décision ou action automatisée établie, ou inconnue avec un indice non nié.
+    if c.decisions_automatisees is True or (
+        c.decisions_automatisees is None and _indice_art22(etat.entree.description)
+    ):
+        extraits.extend(rechercher(REQUETE_ART22, k=3))
+
+    # Art. 6.3 : si la description évoque une mission publique ou une obligation légale.
+    if h.contient(etat.entree.description, *SIGNAUX_FONDEMENT_JURIDIQUE):
+        extraits.extend(rechercher(REQUETE_ART63, k=2))
+
     # Supprimer les extraits en double.
     uniques = []
     vus = set()
@@ -311,6 +550,8 @@ def executer(etat: EtatAudit) -> dict:
     utilisateur = (
         f"Description : {etat.entree.description}\n\n"
         f"Cartographie :\n{c.model_dump_json(indent=1)}"
+        f"\n\nStatut des transferts (calculé par le code) :\n{_statut_transferts(c)}"
+        f"\n\nDécisions automatisées (calculé par le code) :\n{_statut_decisions(c)}"
         f"\n\nExtraits réglementaires :\n{formater_extraits(extraits)}"
     )
 
@@ -335,6 +576,9 @@ def executer(etat: EtatAudit) -> dict:
         res.analyse_juridique,
         extraits,
     )
+
+    # Garde-fous déterministes : art. 6.3, transferts non prouvés, art. 22.
+    res = appliquer_corrections(res, etat)
 
     # Conserver les extraits réellement récupérés.
     res.sources = extraits
