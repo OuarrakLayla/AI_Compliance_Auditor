@@ -77,7 +77,10 @@ def test_pratique_interdite_prioritaire():
 
 def test_seuil_g29_deux_criteres():
     assert not appliquer_regles(_prop(usage_innovant=1), _etat()).aipd_obligatoire
-    assert appliquer_regles(_prop(usage_innovant=1, grande_echelle=1), _etat()).aipd_obligatoire
+    etabli = _etat(_carto(grande_echelle=True))  # fait établi par la cartographie
+    assert appliquer_regles(_prop(usage_innovant=1, grande_echelle=1), etabli).aipd_obligatoire
+    # Proposé par le modèle mais non établi : non compté
+    assert not appliquer_regles(_prop(usage_innovant=1, grande_echelle=1), _etat()).aipd_obligatoire
 
 
 def test_code_corrige_le_llm_sur_donnees_sensibles():

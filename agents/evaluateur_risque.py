@@ -189,6 +189,14 @@ def _mock(etat: EtatAudit) -> PropositionRisque:
                              criteres_g29=criteres, risques=risques)
 
 
+# Critères G29 qui dépendent d'un fait de la cartographie (Agent 1) : inconnu = non compté.
+CRITERES_SELON_CARTOGRAPHIE = {
+    "grande_echelle": "grande_echelle",
+    "personnes_vulnerables": "personnes_vulnerables",
+    "decision_automatique_effet_juridique": "decisions_automatisees",
+}
+
+
 def informations_insuffisantes(etat: EtatAudit) -> list[str]:
     """Ce qui manque pour conclure avec certitude (calculé par le code, jamais par le LLM)."""
     c, b = etat.cartographie, etat.base_legale
@@ -199,7 +207,8 @@ def informations_insuffisantes(etat: EtatAudit) -> list[str]:
         if champ == "grande_echelle" and INFO_INDICE_ECHELLE in c.informations_manquantes:
             infos.append(f"Critère G29 « {libelle} » à qualifier : indice présent dans la description")
         elif getattr(c, champ) is None:
-            infos.append(f"Critère G29 « {libelle} » non établi : information absente de la description")
+            infos.append(f"Critère G29 « {libelle} » non établi par la cartographie : "
+                         "à qualifier (non compté dans le total)")
     a_verifier = [f for f in c.flux if f.statut_transfert == "a_verifier"]
     if a_verifier:
         infos.append("Localisation à vérifier pour : " + " ; ".join(f.destination for f in a_verifier))
@@ -224,14 +233,25 @@ def appliquer_regles(prop: PropositionRisque, etat: EtatAudit,
     avant = prop.criteres_g29
     crit = avant.model_copy(update={
         "donnees_sensibles": int(c.a_donnees_sensibles or c.a_donnees_penales or avant.donnees_sensibles),
-        "grande_echelle": int((c.grande_echelle is True) or avant.grande_echelle),
-        "personnes_vulnerables": int((c.personnes_vulnerables is True) or avant.personnes_vulnerables),
-        "decision_automatique_effet_juridique": int(
-            (c.decisions_automatisees is True) or avant.decision_automatique_effet_juridique),
     })
+    # None : ni « Oui » ni « Non ». Le critère n'est pas compté et le rapport l'affiche « Non établi ».
+    # True : compté. False : l'avis du LLM est conservé (comportement inchangé).
+    non_etablis = []
+    for critere, champ in CRITERES_SELON_CARTOGRAPHIE.items():
+        valeur = getattr(c, champ)
+        if valeur is None:
+            non_etablis.append(critere)
+            crit = crit.model_copy(update={critere: 0})
+        elif valeur is True:
+            crit = crit.model_copy(update={critere: 1})
     corrections = [
         f"Critère « {LIBELLES_G29[k]} » passé de 0 à 1 d'après la cartographie"
         for k in LIBELLES_G29 if getattr(avant, k) == 0 and getattr(crit, k) == 1
+    ]
+    corrections += [
+        f"Critère « {LIBELLES_G29[k]} » proposé par le modèle mais non compté : "
+        "non établi par la cartographie, à qualifier"
+        for k in non_etablis if getattr(avant, k) == 1
     ]
     prop = prop.model_copy(update={"criteres_g29": crit})
 
@@ -269,6 +289,12 @@ def appliquer_regles(prop: PropositionRisque, etat: EtatAudit,
                              "analyse conservée à titre documentaire")
     else:
         aipd, motif = False, f"{total} critère(s) G29 rempli(s) : AIPD non requise selon la règle du projet mais recommandée"
+
+    if non_etablis:
+        motif += (" ; critère(s) non établi(s), à qualifier : "
+                  + ", ".join(LIBELLES_G29[k] for k in non_etablis))
+        if not aipd and total + len(non_etablis) >= 2:
+            motif += " (la conclusion sur l'AIPD peut changer après qualification)"
 
     # 4) Niveau de risque global = le pire des 3 risques CNIL
     ordre = {"faible": 0, "modéré": 1, "élevé": 2}

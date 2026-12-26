@@ -48,3 +48,52 @@ def test_sources_dedoublonnees_sans_texte():
     ev = ev3.appliquer_regles(_prop(), _etat(), [e, e])
     assert len(ev.sources_consultees) == 1
     assert ev.sources_consultees[0].texte == ""
+
+# --- Critères G29 non établis par la cartographie ------------------------------------------------
+CRITERES_CARTO = tuple(ev3.CRITERES_SELON_CARTOGRAPHIE.items())
+
+
+def _evaluer(carto_champs, criteres_llm, domaine="aucun"):
+    prop = _prop(domaine=domaine)
+    prop = prop.model_copy(update={"criteres_g29": prop.criteres_g29.model_copy(update=criteres_llm)})
+    etat = _etat()
+    etat.cartographie = Cartographie(finalites=["f"], **carto_champs)
+    return ev3.appliquer_regles(prop, etat)
+
+
+@pytest.mark.parametrize("critere,champ", CRITERES_CARTO)
+def test_critere_inconnu_non_compte_meme_si_le_llm_dit_oui(critere, champ):
+    ev = _evaluer({}, {critere: 1})
+    assert getattr(ev.proposition.criteres_g29, critere) == 0
+    assert ev.total_g29 == 0
+    assert any("non compté" in m for m in ev.corrections_code)
+
+
+@pytest.mark.parametrize("critere,champ", CRITERES_CARTO)
+def test_critere_etabli_est_compte_sans_message_contradictoire(critere, champ):
+    ev = _evaluer({champ: True}, {})
+    assert getattr(ev.proposition.criteres_g29, critere) == 1
+    libelle = ev3.LIBELLES_G29[critere].lower()
+    assert not any(libelle.split()[-1] in i and "non établi" in i for i in ev.informations_insuffisantes)
+
+
+@pytest.mark.parametrize("critere,champ", CRITERES_CARTO)
+def test_inconnu_affiche_non_etabli_et_pas_non(critere, champ):
+    from reports.pdf_report import libelle_critere
+
+    ev = _evaluer({}, {critere: 1})
+    carto = Cartographie(finalites=["f"])
+    assert libelle_critere(critere, getattr(ev.proposition.criteres_g29, critere), carto) == "Non établi"
+    assert ev3.LIBELLES_G29[critere] in ev.motif_aipd
+
+
+def test_conclusion_aipd_signalee_comme_pouvant_changer():
+    ev = _evaluer({}, {"evaluation_notation": 1})
+    assert ev.aipd_obligatoire is False
+    assert "peut changer" in ev.motif_aipd
+
+
+def test_seuil_de_deux_reste_un_indicateur():
+    ev = _evaluer({"grande_echelle": True, "personnes_vulnerables": True}, {})
+    assert ev.aipd_obligatoire is True
+    assert "indicateur" in ev.motif_aipd
