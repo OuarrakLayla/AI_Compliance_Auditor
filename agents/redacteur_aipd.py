@@ -69,6 +69,11 @@ Règles strictes :
   pas qu'un fournisseur, notamment OpenAI, est certifié. Écris : « Vérifier si le destinataire est
   certifié au EU-US Data Privacy Framework (art. 45 RGPD) ; à défaut, prévoir des garanties au titre
   de l'art. 46 RGPD. » Cette règle s'applique aux sections 2, 3 et 5 ainsi qu'aux mesures.
+- Base légale : écris qu'elle est « proposée » et « à confirmer par le responsable du traitement », jamais
+  « retenue » ni « choisie » : le rapport ne décide pas de la base légale.
+- N'écris jamais qu'un principe ou une obligation est « respecté », « satisfait » ou « garanti » : écris
+  « doit être respecté » ou « reste à vérifier ».
+- Ne décris jamais le fonctionnement du système dans le texte (pas de « note ajoutée automatiquement »).
 - Si la supervision humaine est « non », ne dis jamais que le contrôle humain est assuré.
 - Si la supervision humaine est « inconnu », écris qu'elle est à préciser, sans parler de « supervision
   décrite » ni de « couverture de la supervision ».
@@ -472,11 +477,73 @@ def _ajouter_calendrier(aipd: AIPD, etat: EtatAudit) -> None:
         s4.contenu = s4.contenu.rstrip() + "\n" + texte
 
 
+# ---------------------------------------------------------------------------
+# Formulations que le rapport ne doit pas affirmer (testables sans LLM)
+# ---------------------------------------------------------------------------
+
+_DECOUPE_PHRASES = re.compile(r"(?<!art\.)(?<=[.!?])\s+")
+_META_SYSTEME = re.compile(r"ajoutee?s?\s+automatiquement|ajoutee?s?\s+par\s+le\s+code")
+_BASE_RETENUE = re.compile(r"\bbases?\s+legales?\b[^.;!?\n]{0,40}?\b(?:retenue?s?|choisie?s?)\b")
+_RETENU = re.compile(r"\b(retenue?s?|choisie?s?)\b", re.I)
+_RESPECT_AFFIRME = re.compile(
+    r"\b(?:traitements?|systemes?|cabinet|organisation|responsable)\b[^.;!?\n]{0,60}?\brespect(?:e|ent)\b")
+_OBJET_RESPECT = re.compile(
+    r"\b(?:principes?|minimisation|limitation|art\.?\s*5|exigences?|obligations?|reglement|rgpd)\b")
+PHRASE_BASE_A_CONFIRMER = (
+    "Cette base légale est proposée par l'analyse ; elle reste à confirmer par le responsable du traitement.")
+
+
+def _par_phrases(texte: str, transformer) -> str:
+    """Applique `transformer(phrase) -> str | None` à chaque phrase (None = phrase retirée), ligne par ligne."""
+    lignes = []
+    for ligne in str(texte or "").split("\n"):
+        phrases = [p for p in _DECOUPE_PHRASES.split(ligne.strip()) if p]
+        rendues = [r for r in (transformer(p) for p in phrases) if r]
+        lignes.append(" ".join(rendues))
+    return "\n".join(lignes).strip()
+
+
+def _retirer_meta_systeme(texte: str) -> str:
+    """Retire les phrases qui décrivent le fonctionnement du système (« note ajoutée automatiquement »)."""
+    return _par_phrases(texte, lambda p: None if _META_SYSTEME.search(norm(p)) else p)
+
+
+def _base_legale_proposee(texte: str) -> str:
+    """« base légale retenue » devient « proposée » et la phrase précise qu'elle reste à confirmer."""
+    ajoutee = [False]
+
+    def transformer(phrase: str):
+        if not _BASE_RETENUE.search(norm(phrase)):
+            return phrase
+        phrase = _RETENU.sub(lambda m: "proposées" if m.group(1).lower().endswith("s") else "proposée", phrase)
+        if ajoutee[0]:
+            return phrase
+        ajoutee[0] = True
+        return phrase + " " + PHRASE_BASE_A_CONFIRMER
+
+    return _par_phrases(texte, transformer)
+
+
+def _conformite_non_affirmee(texte: str) -> str:
+    """« le traitement respecte le principe… » devient « doit respecter » : aucune preuve de respect."""
+    def transformer(phrase: str):
+        n = norm(phrase)
+        if _RESPECT_AFFIRME.search(n) and _OBJET_RESPECT.search(n):
+            phrase = re.sub(r"\brespectent\b", "doivent respecter", phrase)
+            phrase = re.sub(r"\brespecte\b", "doit respecter", phrase)
+        return phrase
+
+    return _par_phrases(texte, transformer)
+
+
 def finaliser(aipd: AIPD, etat: EtatAudit) -> AIPD:
     """Le code garantit libellés, section 3, art. 22, section 4, statut, risques résiduels et calendrier (idempotent)."""
     transfert_us = _transfert_vers_etats_unis(etat)
     for section in aipd.sections:
         section.contenu = section.contenu.replace("haut_risque", "haut risque")
+        section.contenu = _retirer_meta_systeme(section.contenu)
+        section.contenu = _base_legale_proposee(section.contenu)
+        section.contenu = _conformite_non_affirmee(section.contenu)
         section.contenu = _neutraliser_adequation_us(section.contenu, transfert_us)
     aipd.risques_residuels = risques_residuels_texte(etat)
 
