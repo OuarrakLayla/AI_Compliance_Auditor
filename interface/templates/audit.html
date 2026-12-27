@@ -259,6 +259,23 @@
       </div>
     </section>
 
+    <!-- Agent 4 : Rédacteur-AIPD -->
+    <section class="carte">
+      <div class="carte-header sep">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="agent-badge" aria-hidden="true">4</span>
+          <h2>Agent 4 — {{ etat.aipd.titre }}</h2>
+        </div>
+        <span class="muted">{{ etat.aipd.sections|length }} section(s)</span>
+      </div>
+      {% for s in etat.aipd.sections %}
+        <details class="aipd-section" {% if loop.first %}open{% endif %}>
+          <summary>{{ s.titre }}</summary>
+          <pre>{{ s.contenu }}</pre>
+        </details>
+      {% endfor %}
+    </section>
+
     <!-- Réflexion — Critique déterministe -->
     <section class="carte">
       <div class="carte-header sep">
@@ -302,23 +319,6 @@
       {% else %}
         <p class="muted" style="margin:0">Aucune critique enregistrée.</p>
       {% endif %}
-    </section>
-
-    <!-- Agent 4 : Rédacteur-AIPD -->
-    <section class="carte">
-      <div class="carte-header sep">
-        <div style="display:flex;align-items:center;gap:10px">
-          <span class="agent-badge" aria-hidden="true">4</span>
-          <h2>Agent 4 — {{ etat.aipd.titre }}</h2>
-        </div>
-        <span class="muted">{{ etat.aipd.sections|length }} section(s)</span>
-      </div>
-      {% for s in etat.aipd.sections %}
-        <details class="aipd-section" {% if loop.first %}open{% endif %}>
-          <summary>{{ s.titre }}</summary>
-          <pre>{{ s.contenu }}</pre>
-        </details>
-      {% endfor %}
     </section>
   </div>
 
@@ -377,15 +377,15 @@
           <div class="tl-copy"><b>Évaluateur-Risque</b><span>{{ ev.niveau_ai_act.replace('_',' ') }} · G29 : {{ ev.total_g29 }}/9</span></div>
         </li>
         <li class="tl-item">
-          <span class="tl-dot {{ 'ok' if (etat.critiques and etat.critiques[-1].ok) else 'warn' }}">4</span>
+          <span class="tl-dot ok">4</span>
+          <div class="tl-copy"><b>Rédacteur-AIPD</b><span>{{ etat.aipd.sections|length }} section(s) · v{{ etat.iteration }}</span></div>
+        </li>
+        <li class="tl-item">
+          <span class="tl-dot {{ 'ok' if (etat.critiques and etat.critiques[-1].ok) else 'warn' }}">5</span>
           <div class="tl-copy">
             <b>Critique déterministe</b>
             <span>{% if etat.critiques and etat.critiques[-1].ok %}Aucune erreur restante{% elif etat.critiques %}{{ etat.critiques[-1].erreurs_deterministes|length }} erreur(s) à examiner{% else %}Non exécutée{% endif %}</span>
           </div>
-        </li>
-        <li class="tl-item">
-          <span class="tl-dot ok">5</span>
-          <div class="tl-copy"><b>Rédacteur-AIPD</b><span>{{ etat.aipd.sections|length }} section(s) · v{{ etat.iteration }}</span></div>
         </li>
         <li class="tl-item">
           <span class="tl-dot {{ 'ok' if item.statut == 'valide' else ('ko' if item.statut == 'rejete' else 'warn') }}">✓</span>

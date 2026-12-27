@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block titre %}Accueil{% endblock %}
 {% block contenu %}
-<div class="page-head">
+<div class="page-head hero">
   <div>
-    <h1>Bienvenue dans AI Compliance Auditor</h1>
+    <h1>AI Compliance Auditor</h1>
     <p>Analysez la conformité d'un système d'IA au <b>RGPD</b>, à l'<b>AI Act</b> et aux recommandations de la <b>CNIL</b> avec supervision humaine avant génération du PDF.</p>
   </div>
   <div class="head-actions">
@@ -56,14 +56,14 @@
     </div>
   </div>
 
-  <div class="chaine-strip" aria-label="Enchaînement des agents">
-    <span class="chaine-step"><b>1</b> Cartographe-Flux</span><span class="chaine-arrow" aria-hidden="true">→</span>
-    <span class="chaine-step"><b>2</b> Base légale</span><span class="chaine-arrow" aria-hidden="true">→</span>
-    <span class="chaine-step"><b>3</b> Risques AI Act</span><span class="chaine-arrow" aria-hidden="true">→</span>
-    <span class="chaine-step"><b>4</b> Critique</span><span class="chaine-arrow" aria-hidden="true">→</span>
-    <span class="chaine-step"><b>5</b> AIPD</span><span class="chaine-arrow" aria-hidden="true">→</span>
-    <span class="chaine-step humain"><b>✓</b> Validation humaine &amp; PDF</span>
+  {% if stats.total %}
+  <div class="repartition"><span class="muted">Répartition des revues : validés, en attente, rejetés</span>
+    <div class="barre" role="img" aria-label="{{ stats.valide }} validés, {{ stats.en_attente }} en attente, {{ stats.rejete }} rejetés">
+      {% for cl, n in [('v1', stats.valide), ('v2', stats.en_attente), ('v3', stats.rejete)] %}<i class="{{ cl }}" style="width:{{ 100 * n / stats.total }}%"></i>{% endfor %}
+    </div>
   </div>
+  {% endif %}
+  <ol class="pipeline" aria-label="Enchaînement des agents"><li>Cartographe-Flux<small>Agent 1</small></li><li>Base légale<small>Agent 2</small></li><li>Évaluateur-Risque<small>Agent 3</small></li><li>Rédacteur-AIPD<small>Agent 4</small></li><li>Critique<small>Révision si besoin</small></li><li class="humain">Validation humaine<small>DPO ou juriste</small></li><li>Rapport PDF<small>Après validation</small></li></ol>
 </section>
 
 <!-- Tableau des derniers audits -->
