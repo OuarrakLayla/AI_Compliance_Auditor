@@ -271,7 +271,7 @@ AI_Compliance_Auditor/
 ### Étape 1 — Cloner le dépôt
 
 ```powershell
-git clone <URL_DU_DEPOT>
+git clone https://github.com/OuarrakLayla/AI_Compliance_Auditor.git
 cd AI_Compliance_Auditor
 ```
 
@@ -348,12 +348,25 @@ Pour tester l'application sans appeler un modèle externe et sans consommer de q
 
 ```powershell
 $env:LLM_MODE="mock"
+$env:RAG_BACKEND="bm25"
 python -m interface.app
 ```
+
+Ces variables restent actives dans la fenêtre PowerShell. Pour revenir au mode réel : `Remove-Item Env:LLM_MODE, Env:RAG_BACKEND`.
 
 Le mode mock permet de tester les parcours de démonstration et les fonctionnalités compatibles avec les réponses simulées.
 
 **Important :** les résultats simulés ne constituent pas des analyses réglementaires réelles.
+
+### Scénario de démonstration
+
+1. Lancer l'application et vérifier l'indicateur de mode (`mock` ou `gemini`).
+2. Créer un audit avec le cas de référence **TriCV** (recrutement : classement et rejet automatique de candidatures).
+3. Montrer la trace des agents, les obligations, les sources et les informations signalées comme non établies.
+4. Avant toute décision, ouvrir `http://127.0.0.1:5000/audit/<identifiant>/pdf` : la réponse attendue est `403`.
+5. Relire le dossier, saisir un nom et un commentaire, valider, puis télécharger le PDF.
+
+Un audit avec Gemini réel peut durer environ 5 minutes et dépend du quota : préparer à l'avance un PDF réel à montrer.
 
 ### Construction de l'index vectoriel (facultatif)
 
@@ -374,8 +387,12 @@ En cas d'indisponibilité de la recherche vectorielle, le projet peut utiliser B
 ### Exécuter les tests automatisés
 
 ```powershell
+$env:LLM_MODE="mock"
+$env:RAG_BACKEND="bm25"
 python -m pytest -q
 ```
+
+Dernier résultat relevé le 27/12/2026 avec ces réglages : **470 tests réussis**. Ils ne mesurent pas la qualité des réponses de Gemini.
 
 Les tests vérifient notamment les agents, les règles déterministes, la robustesse, les schémas et certaines fonctionnalités de l'application.
 
@@ -417,7 +434,13 @@ Les références et leur applicabilité doivent être vérifiées dans les sourc
 - Les résultats dépendent de la qualité de la description fournie.
 - Les informations manquantes peuvent limiter la précision de l'analyse.
 - Les quotas des fournisseurs d'API peuvent limiter les audits en mode réel.
-- Le mode mock est réservé aux tests et aux démonstrations.
+- Le mode mock est réservé aux tests et aux démonstrations. Sa première version de brouillon contient des erreurs injectées volontairement pour montrer la boucle de réflexion : le gain mesuré en mode mock n'est pas une performance de Gemini.
+- Les réponses de Gemini varient d'une exécution à l'autre ; un modèle de secours peut répondre si le quota est épuisé.
+- Le Cartographe peut omettre des informations ou ne pas reconnaître certains indices (par exemple « des milliers de candidatures » pour la grande échelle).
+- La détection des indices de l'article 22 ne reconnaît pas toutes les formulations (par exemple « trie automatiquement »).
+- Le texte rédigé par le modèle peut contenir des répétitions ou proposer des mesures à confirmer.
+- Certains articles cités ne sont vérifiés que par leur numéro, comme l'indique l'annexe du rapport.
+- Les critères du G29 sont indexés sous forme de résumé de travail (`documents/complements/methode_pia_g29.md`), et non du document officiel WP248.
 - La recherche vectorielle dépend de la disponibilité et de l'initialisation de ses composants.
 - Les calendriers d'application et les évolutions réglementaires doivent être vérifiés sur les sources officielles.
 - L'application ne remplace pas une expertise juridique.
