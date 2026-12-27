@@ -2,16 +2,10 @@
 
 Les 4 défauts relevés à l'audit sont corrigés (supervision, décision automatisée, "hors UE").
 """
-import os
-
-os.environ["LLM_MODE"] = "mock"
-
 import pytest  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
 import config  # noqa: E402
-
-config.LLM_MODE = "mock"
 
 from agents import cartographe as c  # noqa: E402
 from orchestration.graph import auditer  # noqa: E402

@@ -1,14 +1,8 @@
 """Agent 1 : une localisation UE (hors_ue=False) doit être étayée par la description."""
-import os
-
-os.environ["LLM_MODE"] = "mock"
-
 import config  # noqa: E402
 
-config.LLM_MODE = "mock"
-
 from agents import cartographe as c  # noqa: E402
-from schemas.audit import Cartographie, DescriptionSysteme, DonneeTraitee, INCONNU  # noqa: E402
+from schemas.audit import Cartographie, ComposantIA, DescriptionSysteme, DonneeTraitee, Flux, INCONNU  # noqa: E402
 
 
 def desc(texte, pays="Non précisé", org="Non précisée"):
@@ -16,7 +10,6 @@ def desc(texte, pays="Non précisé", org="Non précisée"):
 
 
 def _flux(dest, pays, hors_ue=False):
-    from schemas.audit import Flux
     return Flux(origine="Plateforme", destination=dest, hors_ue=hors_ue, destination_pays=pays,
                 statut_transfert="confirme")
 
@@ -74,3 +67,48 @@ def test_biometrie_etayee_est_conservee():
     carto = Cartographie(finalites=["f"], donnees=[_photo()])
     d = c._garde_fous(carto, desc("Contrôle d'accès par reconnaissance faciale des salariés.")).donnees[0]
     assert d.categorie == "biometrique" and d.sensible
+
+
+def test_openai_heberge_aux_etats_unis_est_conserve():
+    carto = Cartographie(
+        finalites=["f"],
+        composants_ia_detail=[ComposantIA(nom="Modèle de langage", fournisseur="OpenAI", pays_hebergement="États-Unis")],
+        flux=[_flux("Modèle de langage", "États-Unis", True)],
+    )
+    res = c._garde_fous(carto, desc(
+        "Le système envoie les CV au modèle de langage fourni par OpenAI, hébergé aux États-Unis."))
+    assert res.flux[0].hors_ue is True
+    assert res.flux[0].destination_pays == "États-Unis"
+    assert res.a_transferts_hors_ue is True
+
+
+def test_fournisseur_externe_sans_pays_connu_reste_a_verifier():
+    carto = Cartographie(
+        finalites=["f"],
+        composants_ia_detail=[ComposantIA(nom="Modèle de langage", fournisseur="OpenAI", pays_hebergement=INCONNU)],
+        flux=[_flux("Modèle de langage", INCONNU, None)],
+    )
+    res = c._garde_fous(carto, desc("Le système envoie les CV au modèle de langage fourni par OpenAI."))
+    assert res.flux[0].hors_ue is None
+    assert res.flux[0].destination_pays == INCONNU
+    assert res.flux[0].statut_transfert == "a_verifier"
+    assert not res.a_transferts_hors_ue
+
+
+def test_stockage_interne_en_france_est_conserve():
+    carto = Cartographie(finalites=["f"], flux=[_flux("Base PostgreSQL", "France", False)])
+    res = c._garde_fous(carto, desc("Les CV sont stockés dans une base PostgreSQL en France."))
+    assert res.flux[0].hors_ue is False
+    assert res.flux[0].destination_pays == "France"
+
+
+def test_composant_heberge_dans_un_pays_de_l_ue_est_conserve():
+    carto = Cartographie(
+        finalites=["f"],
+        composants_ia_detail=[ComposantIA(nom="Assistant RH", fournisseur="Interne", pays_hebergement="France")],
+        flux=[_flux("Assistant RH", "France", False)],
+    )
+    res = c._garde_fous(carto, desc("L'assistant RH exécute le modèle de langage hébergé en France."))
+    assert res.flux[0].hors_ue is False
+    assert res.flux[0].destination_pays == "France"
+    assert not res.a_transferts_hors_ue

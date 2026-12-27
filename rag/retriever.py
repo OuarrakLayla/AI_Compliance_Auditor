@@ -1,30 +1,36 @@
+"""Recherche vectorielle dans la base Chroma structurée.
 
-from langchain_community.embeddings.fastembed import FastEmbedEmbeddings
-from langchain_chroma import Chroma
-from pathlib import Path
+Chargement paresseux : importer ce module ne charge ni FastEmbed ni Chroma.
+La base (chemin : config.DOSSIER_CHROMA) n'est ouverte qu'au premier appel à
+search_regulations(), puis réutilisée.
+"""
+from functools import lru_cache
 
-# Chemin de la nouvelle base vectorielle structurée
-RACINE = Path(__file__).resolve().parent.parent
-CHROMA_DIR = str(RACINE / "chroma_db_structured")
+import config
 
-# Même collection et même modèle que lors de la construction
+# Même collection et même modèle que lors de la construction (rag/build_structured_vector_db.py)
 COLLECTION_NAME = "regulatory_documents_structured"
+MODELE_EMBEDDINGS = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
-embeddings = FastEmbedEmbeddings(
-    model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-)
 
-db = Chroma(
-    collection_name=COLLECTION_NAME,
-    embedding_function=embeddings,
-    persist_directory=CHROMA_DIR
-)
+@lru_cache(maxsize=1)
+def _ouvrir_base(dossier: str):
+    """Ouvre la collection Chroma du dossier donné (appelé au premier besoin seulement)."""
+    from langchain_chroma import Chroma
+    from langchain_community.embeddings.fastembed import FastEmbedEmbeddings
+
+    embeddings = FastEmbedEmbeddings(model_name=MODELE_EMBEDDINGS)
+    return Chroma(
+        collection_name=COLLECTION_NAME,
+        embedding_function=embeddings,
+        persist_directory=dossier,
+    )
 
 
 def search_regulations(question: str, k: int = 5):
     """Recherche des passages dans la base juridique structurée."""
 
-    results = db.similarity_search(question, k=k)
+    results = _ouvrir_base(str(config.DOSSIER_CHROMA)).similarity_search(question, k=k)
 
     passages = []
 

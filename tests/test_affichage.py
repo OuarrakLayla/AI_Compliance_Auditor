@@ -1,8 +1,4 @@
 """Le rapport PDF et la page d'audit exposent les limites de l'analyse (cahier §9.6, §9.7)."""
-import os
-
-os.environ["LLM_MODE"] = "mock"
-
 import subprocess  # noqa: E402
 
 import pytest  # noqa: E402

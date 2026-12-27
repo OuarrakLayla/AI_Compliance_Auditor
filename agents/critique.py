@@ -13,6 +13,7 @@ import re
 
 import config
 from agents.heuristiques import norm
+from agents.redacteur_aipd import affirmations_couverture_risques
 from core.llm import appeler_json
 from schemas.audit import SECTIONS_AIPD, AIPD, Critique, EtatAudit
 from pydantic import BaseModel
@@ -98,6 +99,17 @@ def verifier(aipd: AIPD, etat: EtatAudit) -> list[str]:
     if _ART35_BASE.search(t):
         erreurs.append("L'art. 35 RGPD concerne l'AIPD, ce n'est pas une base légale : cite l'art. 6 RGPD.")
 
+    # 2 bis. Section 3 : pas d'affirmation injustifiée de couverture ou de maîtrise des risques
+    for section in aipd.sections:
+        titre = norm(section.titre)
+        if titre.startswith("3.") or norm(SECTIONS_AIPD[2]) in titre:
+            affirmations = affirmations_couverture_risques(section.contenu)
+            if affirmations:
+                erreurs.append(
+                    "Section 3 : affirmation injustifiée de couverture ou de maîtrise des risques alors que "
+                    f"les risques résiduels ne sont pas évalués : « {affirmations[0][:180]} ».")
+            break
+
     # 3. Cohérence avec les verdicts calculés
     ev = etat.evaluation
     if ev:
@@ -106,10 +118,21 @@ def verifier(aipd: AIPD, etat: EtatAudit) -> list[str]:
         if attendu_niveau not in t:
             erreurs.append(f"Le niveau AI Act calculé (« {attendu_niveau} ») n'apparaît pas.")
         dit_oblig, dit_non_oblig = verdict_aipd_exprime(t)
-        if ev.aipd_obligatoire and not dit_oblig:
-            erreurs.append("Incohérence : l'AIPD est OBLIGATOIRE selon l'évaluation.")
-        if not ev.aipd_obligatoire and not dit_non_oblig:
-            erreurs.append("Incohérence : l'AIPD est NON OBLIGATOIRE (mais recommandée) selon l'évaluation.")
+        if dit_oblig and dit_non_oblig:
+            erreurs.append("Incohérence : le rapport exprime à la fois que l'AIPD est obligatoire "
+                           "et qu'elle n'est pas obligatoire.")
+        if ev.aipd_obligatoire:
+            if not dit_oblig:
+                erreurs.append("Incohérence : l'AIPD est OBLIGATOIRE selon l'évaluation.")
+            if dit_non_oblig:
+                erreurs.append("Incohérence : le rapport indique que l'AIPD n'est pas obligatoire alors que "
+                               "l'évaluation l'estime OBLIGATOIRE.")
+        else:
+            if not dit_non_oblig:
+                erreurs.append("Incohérence : l'AIPD est NON OBLIGATOIRE (mais recommandée) selon l'évaluation.")
+            if dit_oblig:
+                erreurs.append("Incohérence : le rapport indique que l'AIPD est obligatoire alors que "
+                               "l'évaluation l'estime NON OBLIGATOIRE (mais recommandée).")
 
     # 4. Les trois risques CNIL
     for libelle in ("acces illegitime", "modification non desiree", "disparition"):
@@ -137,13 +160,18 @@ def executer(etat: EtatAudit) -> dict:
     erreurs = verifier(etat.aipd, etat)
     remarques: list[str] = []
     if config.LLM_MODE != "mock":
-        rem = appeler_json(
-            systeme=("Tu es un DPO expérimenté qui relit une AIPD. Liste au plus 3 remarques concrètes "
-                     "sur la précision, l'exhaustivité et la clarté (pas de reformulation globale)."),
-            utilisateur=texte_complet(etat.aipd), schema=_Remarques, modele=config.MODELE_PETIT,
-            mock=lambda: _Remarques(remarques=[]), etape=f"critique_llm_v{etat.iteration}",
-            id_execution=etat.id_execution)
-        remarques = rem.remarques[:3]
+        try:
+            rem = appeler_json(
+                systeme=("Tu es un DPO expérimenté qui relit une AIPD. Liste au plus 3 remarques concrètes "
+                         "sur la précision, l'exhaustivité et la clarté (pas de reformulation globale)."),
+                utilisateur=texte_complet(etat.aipd), schema=_Remarques, modele=config.MODELE_PETIT,
+                mock=lambda: _Remarques(remarques=[]), etape=f"critique_llm_v{etat.iteration}",
+                id_execution=etat.id_execution)
+            remarques = rem.remarques[:3]
+        except Exception:
+            # Les remarques du LLM sont optionnelles : leur panne ne doit pas invalider
+            # la critique déterministe ni arrêter un audit dont l'AIPD est déjà produite.
+            pass
     critique = Critique(erreurs_deterministes=erreurs, remarques_llm=remarques)
     from core.tracing import tracer
     tracer(etat.id_execution, f"critique_v{etat.iteration}", "regles_deterministes", "AIPD", critique)

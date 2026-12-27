@@ -617,6 +617,77 @@ DomaineAnnexeIII = Literal[
 ]
 
 
+BaseClassificationHautRisque = Literal[
+    "aucune",
+    "article_6_1_annexe_I",
+    "article_6_2_annexe_III",
+    "a_verifier",
+]
+
+
+StatutPratiqueInterdite = Literal[
+    "aucune",
+    "interdite",
+    "a_verifier",
+]
+
+
+CategoriePratiqueInterdite = Literal[
+    "aucune",
+    "notation_sociale",
+    "intime_non_consenti_ba",
+    "abus_sexuels_enfants_bb",
+    "a_verifier",
+]
+
+
+RoleActeurPratiqueInterdite = Literal["fournisseur", "deployeur", "inconnu"]
+
+
+class ConditionsPratiqueBA(BaseModel):
+    """Conditions propres au point (ba) de l'article 5 modifié (matériel intime)."""
+
+    type_operation: Literal["generation", "manipulation", "generation_et_manipulation", "inconnu"] = "inconnu"
+    consentement_libre_specifique_eclaire_univoque_explicite: bool | None = None
+    manipulation_sans_aggravation_visibilite: bool | None = None
+    manipulation_sans_modification_nature: bool | None = None
+
+
+class ConditionsPratiqueBB(BaseModel):
+    """Condition propre au point (bb) de l'article 5 modifié (abus sexuels sur mineurs)."""
+
+    defense_sans_droit_applicable: bool | None = None
+
+
+class ConditionsFournisseur1A(BaseModel):
+    """Conditions du fournisseur au titre de l'article 5(1a)(a), communes à (ba) et (bb)."""
+
+    destination_interdite: bool | None = None
+    resultat_raisonnablement_previsible_et_reproductible: bool | None = None
+    sans_modification_technique_importante: bool | None = None
+    garanties_adequates: bool | None = None
+
+
+class ConditionsDeployeur1A(BaseModel):
+    """Conditions du déployeur au titre de l'article 5(1a)(b), communes à (ba) et (bb)."""
+
+    but_deployeur: bool | None = None
+    situation_accidentelle: bool | None = None
+
+
+class AnalysePratiqueInterdite(BaseModel):
+    """Analyse structurée de l'article 5 modifié, sans booléen universel de consentement ou de garanties."""
+
+    statut: StatutPratiqueInterdite = "aucune"
+    categorie: CategoriePratiqueInterdite = "aucune"
+    role_acteur: RoleActeurPratiqueInterdite = "inconnu"
+    motif: str = ""
+    conditions_ba: ConditionsPratiqueBA | None = None
+    conditions_bb: ConditionsPratiqueBB | None = None
+    conditions_fournisseur_1a: ConditionsFournisseur1A | None = None
+    conditions_deployeur_1a: ConditionsDeployeur1A | None = None
+
+
 class CriteresG29(BaseModel):
     """Les neuf critères du G29 (WP248).
 
@@ -699,7 +770,11 @@ class PropositionRisque(BaseModel):
 
     domaine_annexe_iii: DomaineAnnexeIII
 
-    pratique_interdite: bool
+    base_classification_haut_risque: BaseClassificationHautRisque = "aucune"
+
+    pratique_interdite: bool = False
+
+    analyse_pratique_interdite: AnalysePratiqueInterdite | None = None
 
     interaction_directe_humains: bool
 

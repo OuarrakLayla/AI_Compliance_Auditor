@@ -344,6 +344,7 @@ _PRUDENT = re.compile(
 _INDICES_ART22 = re.compile(
     r"\balertes? automatiques?\b"
     r"|\bdecisions? automati(?:sees?|ques?)\b"
+    r"|\b(?:tris?|classements?|scores?)\s+automatiques?\b"
     r"|\bprofilage\b"
     r"|\b(?:envoi|envoie|envoient|envoyer|declench\w*|notifi\w*)\s+automatiquement\b[^.;\n]{0,40}\balertes?\b"
     r"|\balertes?\b[^.;\n]{0,30}\bautomatiquement\b"
@@ -355,15 +356,19 @@ def _indice_art22(texte: str) -> bool:
 
     t = h.norm(texte)
 
-    for m in _INDICES_ART22.finditer(t):
-        avant = re.split(r"[.;:!?\n]", t[:m.start()])[-1]
-        if (
-            h._mention_nie(t, m.start(), m.end())
-            or re.search(r"\bni\b", avant)
-            or re.match(r"\s*(?:est|sont) (?:exclue?s?|interdite?s?)\b", t[m.end():])
-        ):
+    for phrase in re.split(r"[.;:!?\n]+", t):
+        phrase = phrase.strip()
+        if not phrase:
             continue
-        return True
+        for m in _INDICES_ART22.finditer(phrase):
+            avant = phrase[:m.start()]
+            if (
+                h._mention_nie(phrase, m.start(), m.end())
+                or re.search(r"\bni\b", avant)
+                or re.match(r"\s*(?:est|sont) (?:exclue?s?|interdite?s?)\b", phrase[m.end():])
+            ):
+                continue
+            return True
 
     return False
 

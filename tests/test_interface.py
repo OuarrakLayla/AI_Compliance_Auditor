@@ -2,15 +2,11 @@
 
 Lancement : python -m pytest -q tests/test_interface.py
 """
-import os
-
-os.environ["LLM_MODE"] = "mock"
+import re
 
 import pytest  # noqa: E402
 
 import config  # noqa: E402
-
-config.LLM_MODE = "mock"
 
 from interface.app import app  # noqa: E402
 from reports import file_revue  # noqa: E402
@@ -26,11 +22,33 @@ def client(tmp_path, monkeypatch):
     return app.test_client()
 
 
+def _jeton_formulaire(client, url):
+    """Jeton CSRF d'un formulaire de création d'audit, tel que le navigateur le reçoit."""
+    html = client.get(url).get_data(as_text=True)
+    m = re.search(r'name="csrf_token" value="([^"]+)"', html)
+    assert m, f"jeton CSRF absent de {url}"
+    return m.group(1)
+
+
 def _creer_audit(client, nom="TriCV", **extra):
-    donnees = {"nom": nom, "description": DESCRIPTION, **extra}
+    donnees = {"nom": nom, "description": DESCRIPTION, "csrf_token": _jeton_formulaire(client, "/nouveau"), **extra}
     r = client.post("/auditer", data=donnees)
     assert r.status_code == 302 and "/audit/" in r.headers["Location"]
     return r.headers["Location"].rsplit("/", 1)[-1]
+
+
+def _jeton_csrf(client, id_exec):
+    """Jeton CSRF du formulaire de décision, tel que le navigateur le reçoit."""
+    html = client.get(f"/audit/{id_exec}").get_data(as_text=True)
+    m = re.search(r'name="csrf_token" value="([^"]+)"', html)
+    assert m, "jeton CSRF absent du formulaire de décision"
+    return m.group(1)
+
+
+def _decider(client, id_exec, action, validateur="", commentaire=""):
+    return client.post(f"/audit/{id_exec}/decision",
+                       data={"action": action, "validateur": validateur, "commentaire": commentaire,
+                             "csrf_token": _jeton_csrf(client, id_exec)})
 
 
 def test_pages_vides(client):
@@ -47,7 +65,7 @@ def test_formulaire_propose_les_cas_de_reference(client):
 def test_compteurs_de_l_accueil(client):
     id1 = _creer_audit(client, "A")
     _creer_audit(client, "B")
-    client.post(f"/audit/{id1}/decision", data={"action": "rejeter", "validateur": "DPO"})
+    _decider(client, id1, "rejeter", "DPO")
     html = client.get("/").get_data(as_text=True)
     assert 'Audits au total</div><div class="v">2<' in html
     assert 'Rejetés</div><div class="v">1<' in html
@@ -57,7 +75,7 @@ def test_compteurs_de_l_accueil(client):
 def test_historique_filtre_par_statut_et_recherche(client):
     id1 = _creer_audit(client, "AlphaSys")
     _creer_audit(client, "BetaSys")
-    client.post(f"/audit/{id1}/decision", data={"action": "rejeter", "validateur": "DPO"})
+    _decider(client, id1, "rejeter", "DPO")
     assert "BetaSys" in client.get("/audits?statut=en_attente").get_data(as_text=True)
     assert "AlphaSys" not in client.get("/audits?statut=en_attente").get_data(as_text=True)
     page = client.get("/audits?q=alpha").get_data(as_text=True)
@@ -74,7 +92,8 @@ def test_informations_complementaires_ajoutees_a_la_description(client):
 
 
 def test_description_courte_refusee_meme_avec_complements(client):
-    r = client.post("/auditer", data={"nom": "X", "description": "trop court", "donnees": "a" * 60})
+    r = client.post("/auditer", data={"nom": "X", "description": "trop court", "donnees": "a" * 60,
+                                      "csrf_token": _jeton_formulaire(client, "/nouveau")})
     assert r.status_code == 302 and r.headers["Location"].endswith("/nouveau")
     assert file_revue.lister() == []
 
@@ -82,9 +101,9 @@ def test_description_courte_refusee_meme_avec_complements(client):
 def test_pdf_interdit_tant_que_non_valide(client):
     id_exec = _creer_audit(client)
     assert client.get(f"/audit/{id_exec}/pdf").status_code == 403
-    client.post(f"/audit/{id_exec}/decision", data={"action": "valider", "validateur": ""})
+    _decider(client, id_exec, "valider", "")
     assert file_revue.obtenir(id_exec)["statut"] == "en_attente"     # nom du validateur obligatoire
-    client.post(f"/audit/{id_exec}/decision", data={"action": "valider", "validateur": "DPO test"})
+    _decider(client, id_exec, "valider", "DPO test")
     assert file_revue.obtenir(id_exec)["statut"] == "valide"
     assert client.get(f"/audit/{id_exec}/pdf").status_code == 200
 
@@ -95,7 +114,8 @@ def test_page_assistant_et_exemples(client):
 
 
 def test_assistant_auditer_renvoie_resultat_et_trace(client):
-    r = client.post("/assistant/auditer", data={"nom": "TriCV", "description": DESCRIPTION})
+    r = client.post("/assistant/auditer", data={"nom": "TriCV", "description": DESCRIPTION,
+                                                "csrf_token": _jeton_formulaire(client, "/assistant")})
     assert r.status_code == 200
     j = r.get_json()
     assert "Niveau AI Act" in j["centre"] and "Agent 3" in j["droite"] and "Agent 1" in j["droite"]
@@ -103,6 +123,7 @@ def test_assistant_auditer_renvoie_resultat_et_trace(client):
 
 
 def test_assistant_refuse_description_courte(client):
-    r = client.post("/assistant/auditer", data={"nom": "X", "description": "trop court"})
+    r = client.post("/assistant/auditer", data={"nom": "X", "description": "trop court",
+                                                "csrf_token": _jeton_formulaire(client, "/assistant")})
     assert r.status_code == 400 and "erreur" in r.get_json()
     assert file_revue.lister() == []

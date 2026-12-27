@@ -38,7 +38,7 @@
     {% endfor %}
 
     <div class="wb-left-foot">
-      Sources : RGPD, AI Act (règlement (UE) 2024/1689) et fiches CNIL. Ne remplace pas un avis juridique.
+      Sources : RGPD, AI Act (règlement (UE) 2024/1689, modifié par le règlement (UE) 2026/1744) et fiches CNIL. Ne remplace pas un avis juridique.
     </div>
   </aside>
 
@@ -61,6 +61,7 @@
 
     <div class="composeur">
       <form id="form" autocomplete="off">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div>
           <label for="nom">Nom du système</label>
           <input id="nom" name="nom" maxlength="120" placeholder="Ex. TriCV" required>

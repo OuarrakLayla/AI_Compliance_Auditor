@@ -2,10 +2,6 @@
 
 Ces tests n'appellent aucun LLM (objets simplifiés, mode simulé).
 """
-import os
-
-os.environ["LLM_MODE"] = "mock"
-
 from types import SimpleNamespace as NS  # noqa: E402
 
 import config  # noqa: E402
@@ -62,6 +58,23 @@ def test_supervision_inconnue_reste_a_confirmer():
     assert r4.note_art22(etat).startswith("Point à confirmer (art. 22 RGPD)")
 
 
+def test_supervision_inconnue_est_a_preciser_sans_supervision_decrite():
+    etat = _etat(supervision="inconnu")
+    note = r4.note_art22(etat)
+    assert "la supervision humaine est à préciser" in note
+    assert "la supervision humaine décrite" not in note.lower()
+    assert "couverture de la supervision" not in note.lower()
+    pts = " ; ".join(r4.points_a_traiter(etat))
+    assert "supervision humaine à préciser" in pts
+    assert "couverture de la supervision" not in pts.lower()
+    aipd = _aipd()
+    r4.finaliser(aipd, etat)
+    s2 = aipd.sections[0].contenu
+    assert "la supervision humaine est à préciser" in s2
+    assert "la supervision humaine décrite" not in s2.lower()
+    assert "couverture de la supervision" not in s2.lower()
+
+
 def test_haut_risque_sans_controle_humain_signale_art14():
     pts = r4.points_a_traiter(_etat(supervision="non"))
     assert any("art. 14 AI Act" in p for p in pts)
@@ -76,8 +89,37 @@ def test_finaliser_remplace_la_note_sans_doublon():
     s2 = aipd.sections[0].contenu
     assert s2.count("Constat (art. 22 RGPD)") == 1
     assert "Point à confirmer" not in s2
-    assert "validation sous réserve" in aipd.sections[1].contenu
-    assert "prêt pour validation" not in aipd.sections[1].contenu.split("Statut du dossier")[0]
+    assert "Statut de l'analyse à la rédaction : non validée, sous réserve." in aipd.sections[1].contenu
+    assert "prêt pour validation" not in aipd.sections[1].contenu.split("Statut de l'analyse à la rédaction")[0]
+
+
+def test_supervision_presente_ajoute_questions_ciblees_sans_conclure():
+    etat = _etat(supervision="oui", decisions=False)
+    etat.entree = NS(
+        nom="TriCV", organisation="Atlas",
+        description=(
+            "Application de tri automatique des CV pour le recrutement. Les candidats envoient leur CV. "
+            "Le système classe les candidats par pertinence. Un recruteur valide chaque présélection avant "
+            "tout contact avec les candidats."))
+    etat.cartographie.supervision_humaine = NS(
+        presente="oui",
+        description="Un recruteur valide chaque présélection avant tout contact avec les candidats.")
+    assert r4.art22_a_confirmer(etat)
+    note = r4.note_art22(etat)
+    assert note.startswith("Point à confirmer (art. 22 RGPD)")
+    assert "candidats écartés ou mal classés" in note
+    assert "modifier ou annuler le classement" in note
+    assert "réelle capacité de décision" in note
+    assert "pouvoir effectif" in note
+    assert "informés" in note and "contester" in note
+    assert "sans présumer des réponses" in note
+    assert "Constat (art. 22 RGPD)" not in note
+    aipd = _aipd()
+    r4.finaliser(aipd, etat)
+    s2 = aipd.sections[0].contenu
+    assert s2.count("Point à confirmer (art. 22 RGPD)") == 1
+    assert "candidats écartés ou mal classés" in s2
+    assert "Statut de l'analyse à la rédaction : non validée, sous réserve." in aipd.sections[1].contenu
 
 
 def test_la_note_ne_declenche_pas_les_controles_du_critique():
@@ -88,7 +130,35 @@ def test_la_note_ne_declenche_pas_les_controles_du_critique():
 def test_libelle_transferts():
     assert pdf.libelle_transferts(NS(a_transferts_hors_ue=True, flux=[])) == "Localisation hors UE établie : transfert à qualifier (art. 44 et suivants)"
     assert pdf.libelle_transferts(NS(a_transferts_hors_ue=False, flux=[NS(statut_transfert="a_verifier")])) == "À vérifier"
-    assert pdf.libelle_transferts(NS(a_transferts_hors_ue=False, flux=[NS(statut_transfert="confirme")])) == "Non"
+    assert pdf.libelle_transferts(NS(
+        a_transferts_hors_ue=False,
+        flux=[NS(statut_transfert="confirme", hors_ue=False, destination_pays="France")],
+        composants_ia_detail=[NS(fournisseur="Interne", pays_hebergement="France")],
+    )) == "Non"
+
+
+def test_libelle_transferts_non_determine_si_localisation_ou_fournisseur_inconnu():
+    assert pdf.libelle_transferts(NS(
+        a_transferts_hors_ue=False,
+        flux=[NS(statut_transfert="confirme", hors_ue=None, destination_pays="Non précisée")],
+        composants_ia_detail=[],
+    )) == "Non déterminé"
+    assert pdf.libelle_transferts(NS(
+        a_transferts_hors_ue=False,
+        flux=[NS(statut_transfert="confirme", hors_ue=False, destination_pays="France")],
+        composants_ia_detail=[NS(fournisseur="Non précisée", pays_hebergement="France")],
+    )) == "Non déterminé"
+    assert pdf.libelle_transferts(NS(
+        a_transferts_hors_ue=False,
+        flux=[],
+        composants_ia_detail=[NS(fournisseur="OpenAI", pays_hebergement="Non précisée")],
+    )) == "Non déterminé"
+    assert pdf.libelle_transferts(NS(
+        a_transferts_hors_ue=False,
+        flux=[],
+        composants_ia_detail=[],
+        stockage=[NS(pays="Non précisée")],
+    )) == "Non déterminé"
 
 
 def test_libelle_critere_non_etabli():
@@ -119,3 +189,19 @@ def test_generer_pdf_avec_les_nouvelles_sections(tmp_path, monkeypatch):
     etat.aipd.sections.append(NS(titre="4. Conformité AI Act", contenu="Voir art. 14 AI Act."))
     chemin = pdf.generer_pdf(etat, "Sanae", "test")
     assert chemin.exists() and chemin.stat().st_size > 1500
+
+
+def test_pdf_apres_validation_statut_section6_sans_contradiction(tmp_path, monkeypatch):
+    from pypdf import PdfReader
+
+    monkeypatch.setattr(config, "DOSSIER_RAPPORTS", tmp_path)
+    etat = _etat(supervision="non")
+    etat.aipd = _aipd()
+    r4.finaliser(etat.aipd, etat)
+    chemin = pdf.generer_pdf(etat, "DPO Test", "Validé après revue.", chemin_cible=tmp_path / "valide.pdf")
+    texte = " ".join(" ".join(p.extract_text() or "" for p in PdfReader(str(chemin)).pages).split())
+    assert "Validé par : DPO Test" in texte
+    assert "Statut de l'analyse à la rédaction : non validée, sous réserve." in texte
+    assert "Statut du dossier" not in texte
+    assert "non validé — analyse sous réserve" not in texte
+    assert "non validée — analyse sous réserve" not in texte

@@ -2,16 +2,10 @@
 
 Lancement : pytest -q
 """
-import os
-
-os.environ["LLM_MODE"] = "mock"
-
 import pytest  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
 import config  # noqa: E402
-
-config.LLM_MODE = "mock"
 
 from agents.critique import extraire_references, verifier  # noqa: E402
 from agents.evaluateur_risque import LIBELLES_G29, appliquer_regles, calendrier_ai_act  # noqa: E402
@@ -63,6 +57,19 @@ def test_niveau_risque_cnil():
 def test_libelles_g29_complets():
     """Chaque critère du schéma a un libellé (sinon KeyError dans le PDF)."""
     assert set(LIBELLES_G29) == set(CriteresG29.model_fields)
+
+
+def test_role_acteur_acteur_et_article5_distincts_sans_conflit():
+    from schemas.audit import Acteur, AnalysePratiqueInterdite, RoleActeur, RoleActeurPratiqueInterdite
+
+    assert Acteur(nom="Utilisateurs", role="utilisateur").role == "utilisateur"
+    with pytest.raises(ValidationError):
+        Acteur(nom="Fournisseur", role="fournisseur")
+    ancienne_analyse = AnalysePratiqueInterdite.model_validate({"role_acteur": "deployeur"})
+    assert ancienne_analyse.role_acteur == "deployeur"
+    assert "fournisseur" not in RoleActeur.__args__
+    assert "utilisateur" not in RoleActeurPratiqueInterdite.__args__
+    assert RoleActeur != RoleActeurPratiqueInterdite
 
 
 # --- Règles de l'Agent 3 -----------------------------------------------------
@@ -117,6 +124,12 @@ def test_calendrier_haut_risque_annexe_iii():
 def test_calendrier_interdit_mentionne_nouvelles_interdictions():
     _, texte = calendrier_ai_act("interdit", False)
     assert "2 février 2025" in texte and "2 décembre 2026" in texte
+
+
+def test_documentation_reference_le_reglement_modificatif():
+    for rel in ("README.md", "interface/templates/base.html", "interface/templates/assistant.html"):
+        texte = (config.RACINE / rel).read_text(encoding="utf-8")
+        assert "2024/1689" in texte and "2026/1744" in texte, rel
 
 
 # --- RAG et critique ---------------------------------------------------------

@@ -2,7 +2,7 @@
 
 **Système multi-agents d'audit de conformité réglementaire des systèmes d'intelligence artificielle**
 
-AI Compliance Auditor est une application intelligente qui analyse la conformité réglementaire d'un système d'intelligence artificielle au regard du **RGPD**, de l'**AI Act (Règlement européen 2024/1689)** et des recommandations de la **CNIL**.
+AI Compliance Auditor est une application intelligente qui analyse la conformité réglementaire d'un système d'intelligence artificielle au regard du **RGPD**, de l'**AI Act (Règlement (UE) 2024/1689, modifié par le règlement (UE) 2026/1744)** et des recommandations de la **CNIL**.
 
 À partir d'une description du système IA, l'application mobilise plusieurs agents spécialisés pour cartographier les flux de données, examiner les bases légales, évaluer les risques et rédiger un dossier d'analyse d'impact relative à la protection des données (AIPD).
 
@@ -192,7 +192,7 @@ Les traces permettent de conserver, selon les données enregistrées :
 | Orchestration multi-agents | LangGraph |
 | Modèles de langage | Gemini / Groq selon configuration |
 | Validation des données | Pydantic |
-| RAG | BM25, FastEmbed, base vectorielle selon configuration |
+| RAG | BM25 sur le corpus structuré, base vectorielle Chroma + FastEmbed, fusion hybride (RRF) |
 | Génération PDF | ReportLab |
 | Tests | Pytest |
 | Traçabilité | JSON / JSONL |
@@ -317,10 +317,12 @@ Le projet utilise des variables d'environnement pour configurer les modèles, le
 | `MODELE_PETIT` | Modèle utilisé pour certaines tâches | Selon fournisseur |
 | `MODELE_SECOURS` | Modèles de repli | Selon fournisseur |
 | `LLM_MODE` | Mode `mock` ou réel | Automatique |
-| `RAG_BACKEND` | Backend de recherche : `auto`, `vectoriel` ou `bm25` | `auto` |
+| `RAG_BACKEND` | Backend de recherche : `auto` (hybride si la base vectorielle existe, sinon `bm25`), `hybride`, `vectoriel` ou `bm25` | `auto` |
 | `TOP_K_RAG` | Nombre de passages récupérés | `4` |
 | `MAX_ITERATIONS_REFLEXION` | Nombre maximal de révisions | `2` |
 | `MAX_REESSAIS_JSON` | Nombre de nouvelles tentatives JSON | `2` |
+| `FLASK_SECRET_KEY` | Clé de signature des sessions Flask (démonstration locale) | Vide : clé aléatoire éphémère |
+| `FLASK_DEBUG` | Mode debug Flask (`0` par défaut ; réservé au développement) | `0` |
 
 **Sécurité :** le fichier `.env` contient des informations confidentielles. Il ne doit jamais être publié sur GitHub. Le fichier `.gitignore` doit exclure `.env`, les clés, les traces sensibles et les fichiers temporaires.
 
@@ -355,10 +357,12 @@ Le mode mock permet de tester les parcours de démonstration et les fonctionnali
 
 ### Construction de l'index vectoriel (facultatif)
 
-Si le backend vectoriel est utilisé :
+Le backend vectoriel s'appuie sur la base Chroma `chroma_db_structured` (collection `regulatory_documents_structured`, embeddings FastEmbed `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`). Son chemin est centralisé dans `config.DOSSIER_CHROMA`, utilisé à la fois par le script de construction, `rag/retriever.py` et `rag/search.py`.
+
+Pour la construire (ou l'indexer) à partir des documents de `documents/` — le modèle FastEmbed est téléchargé au premier lancement :
 
 ```powershell
-python -m rag.build_local_vector_db
+python -m rag.build_structured_vector_db
 ```
 
 En cas d'indisponibilité de la recherche vectorielle, le projet peut utiliser BM25 selon sa configuration et ses mécanismes de repli.
@@ -398,7 +402,8 @@ reports/output/evaluation.md
 Le projet s'appuie notamment sur les textes et ressources suivants :
 
 - **RGPD** — Règlement (UE) 2016/679 relatif à la protection des données personnelles.
-- **AI Act** — Règlement (UE) 2024/1689 établissant des règles harmonisées concernant l'intelligence artificielle.
+- **AI Act** — Règlement (UE) 2024/1689 établissant des règles harmonisées concernant l'intelligence artificielle, **modifié par le règlement (UE) 2026/1744** (JOUE du 24 juillet 2026, en vigueur le 27 juillet 2026).
+- **Calendrier vérifié sur EUR-Lex (règlement (UE) 2026/1744, art. 113)** : systèmes à haut risque de l'article 6(2)/annexe III au **2 décembre 2027** ; systèmes liés aux produits de l'article 6(1)/annexe I au **2 août 2028** ; nouvelles interdictions de l'article 5, points (ba)/(bb) et paragraphes 1a/1b, au **2 décembre 2026** (les interdictions antérieures restent applicables depuis le 2 février 2025).
 - **CNIL** — Guides et recommandations sur l'intelligence artificielle et les analyses d'impact.
 - **G29 / WP248** — Lignes directrices concernant l'analyse d'impact relative à la protection des données.
 
@@ -417,6 +422,11 @@ Les références et leur applicabilité doivent être vérifiées dans les sourc
 - Les calendriers d'application et les évolutions réglementaires doivent être vérifiés sur les sources officielles.
 - L'application ne remplace pas une expertise juridique.
 - L'analyse doit être relue et validée par une personne compétente.
+- L'interface Flask est prévue pour une démonstration locale mono-utilisateur : elle n'inclut pas d'authentification. Le nom du validateur saisi dans le formulaire n'est pas vérifié et ne constitue pas une authentification de son identité. L'application ne doit pas être exposée sur un réseau public.
+- Le formulaire de décision est protégé par un jeton CSRF lié à la session ; les autres routes (lancement d'un audit) ne sont pas authentifiées.
+- Sans `FLASK_SECRET_KEY`, la clé de session est aléatoire et régénérée à chaque démarrage : les jetons CSRF en cours deviennent alors invalides (recharger la page de l'audit).
+- Le corpus RAG fourni n'intègre pas encore le règlement modificatif (UE) 2026/1744 : les dates et les conditions de l'article 5 modifié sont appliquées par le code (Agent 3), mais les extraits cités proviennent du corpus existant et les classifications restent à confirmer par une analyse humaine.
+- La validation d'un audit génère le PDF dans un fichier temporaire, écrit un journal d'intention durable puis promeut le PDF et enregistre la décision avec son empreinte SHA-256 ; au démarrage, avant décision et avant téléchargement, les transactions incomplètes sont récupérées afin qu'un PDF incohérent ne soit jamais servi. Une décision (validation ou rejet) est définitive : elle ne peut pas être modifiée et le PDF n'est généré ou réécrit que pour un audit encore en attente.
 
 ---
 

@@ -333,6 +333,7 @@
       {% if item.statut == 'en_attente' %}
         <p class="muted" style="margin:0 0 10px">La validation d'un DPO ou d'un juriste est obligatoire avant toute génération du rapport PDF.</p>
         <form method="post" action="{{ url_for('decision', id_exec=id_exec) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <label for="validateur">Validateur (DPO / juriste) <span class="champ-requis" aria-hidden="true">*</span></label>
           <input id="validateur" name="validateur" required placeholder="Nom et fonction du validateur">
 

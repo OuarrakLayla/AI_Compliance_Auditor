@@ -9,6 +9,7 @@ import unicodedata
 import warnings
 from collections import Counter
 from functools import lru_cache
+from pathlib import Path
 
 import config
 from rag.corpus import articles_connus, charger_corpus
@@ -92,7 +93,7 @@ def _bm25(query: str, k: int, sources: list[str] | None) -> list[Extrait]:
 # ------------------------------------------------------------------
 
 def _vectoriel_disponible() -> bool:
-    dossier = config.RACINE / "chroma_db_structured"
+    dossier = Path(config.DOSSIER_CHROMA)
     return dossier.exists() and any(dossier.iterdir())
 
 

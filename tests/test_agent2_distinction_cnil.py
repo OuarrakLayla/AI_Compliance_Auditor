@@ -1,131 +1,149 @@
+"""Agent 2 : distinction obligation RGPD et recommandation CNIL (mode simulé, RAG BM25).
 
-from agents.verificateur_base_legale import SYSTEME
-from core.llm import appeler_json
-from schemas.audit import (
-    VerificationBaseLegale,
-    AnalyseFinalite,
-    LegalAnalysis,
-)
-
-# Deux extraits réels issus du corpus documentaire
-utilisateur = """
-Analyse cette situation :
-
-Une application collecte directement les CV des candidats
-lors de leur inscription pour gérer les candidatures.
-
-EXTRAIT 1 — RGPD, Article 13, page 40 :
-Lorsque des données à caractère personnel relatives à une personne
-concernée sont collectées auprès de cette personne, le responsable
-du traitement lui fournit notamment son identité et ses coordonnées,
-les finalités du traitement et la base juridique du traitement.
-
-EXTRAIT 2 — CNIL, Checklist, Fiche 7, page 3 :
-Veiller à informer les personnes concernées de manière claire
-et aisément accessible de l'ensemble des informations prévues
-aux articles 13 et 14 du RGPD.
-
-QUESTIONS :
-1. Identifie l'obligation juridique issue du RGPD.
-2. Identifie séparément la recommandation pratique de la CNIL.
-3. Ne présente pas la recommandation CNIL comme une obligation
-   légale autonome.
-4. N'invente aucune autre référence juridique.
-5. Ne déduis pas que l'application respecte effectivement
-   l'obligation sans preuve de sa mise en œuvre.
-6. L'article 6 du RGPD n'étant pas fourni dans les extraits,
-   ne détermine pas de base légale.
+Converti depuis l'ancien script ad-hoc test_agent2_distinction_cnil.py, qui appelait
+Gemini à l'import. Ici la réponse du modèle est SIMULÉE (monkeypatch de `appeler_json`) :
+aucun appel réseau, aucun quota consommé. On vérifie que le code ne transforme pas une
+recommandation CNIL en obligation contraignante, n'invente ni base légale ni conformité,
+et conserve les obligations correctement ancrées sur des extraits réellement récupérés.
+Lancement : python -m pytest -q tests/test_agent2_distinction_cnil.py
 """
+from agents import verificateur_base_legale as v2
+from schemas.audit import (
+    AnalyseFinalite,
+    Cartographie,
+    DescriptionSysteme,
+    DonneeTraitee,
+    EtatAudit,
+    VerificationBaseLegale,
+)
+from schemas.legal_analysis import LegalAnalysis, LegalObligation
 
-# Réponse de secours identifiable si Gemini échoue
-def mock_test():
+
+def _etat(id_exec="test_cnil"):
+    return EtatAudit(
+        entree=DescriptionSysteme(
+            nom="Recrutement",
+            description=(
+                "Application de recrutement : les candidats fournissent eux-mêmes leurs CV "
+                "lors de leur inscription pour gérer les candidatures."
+            ),
+        ),
+        cartographie=Cartographie(
+            finalites=["Gestion des candidatures"],
+            donnees=[DonneeTraitee(
+                nom="CV",
+                categorie="professionnelle",
+                personnes_concernees="Candidats",
+                source="Formulaire d'inscription",
+                justification="Les candidats déposent leur CV.",
+                statut_identification="confirmee",
+            )],
+        ),
+        id_execution=id_exec,
+    )
+
+
+def _executer(monkeypatch, reponse=None, etat=None):
+    capture = {}
+
+    def faux(**kw):
+        capture.update(kw)
+        return reponse.model_copy(deep=True) if reponse is not None else kw["mock"]()
+
+    monkeypatch.setattr(v2, "appeler_json", faux)
+    return v2.executer(etat or _etat())["base_legale"], capture
+
+
+def _reponse_cnil():
     return VerificationBaseLegale(
-        analyses=[
-            AnalyseFinalite(
-                finalite="TEST MOCK",
-                justification="Réponse de secours",
-                base_legale=None,
-                conforme=None,
-            )
-        ],
+        analyses=[AnalyseFinalite(
+            finalite="Gestion des candidatures",
+            base_legale=None,
+            justification=(
+                "L'article 6 du RGPD n'étant pas fourni dans les extraits, "
+                "la base légale ne peut pas être déterminée."
+            ),
+            conforme=None,
+            points_attention=["Vérifier la mise en œuvre effective de l'information des candidats."],
+        )],
+        transferts_encadres=None,
         analyse_juridique=LegalAnalysis(
-            obligations=[],
-            missing_information=[],
-            general_observations=["MOCK_NON_EXECUTE"],
+            obligations=[
+                LegalObligation(
+                    regulation="RGPD",
+                    reference="Article 13",
+                    obligation=(
+                        "Informer les personnes concernées de l'identité du responsable du traitement, "
+                        "des finalités et de la base juridique du traitement."
+                    ),
+                    justification="Obligation légale issue du RGPD (extrait RGPD Article 13, p. 40).",
+                    source="RGPD_2016_679_FR.pdf",
+                    page=40,
+                    status="applicable",
+                ),
+                LegalObligation(
+                    regulation="CNIL",
+                    reference="Checklist — Fiche 7",
+                    obligation=(
+                        "Informer les personnes concernées de manière claire et aisément accessible "
+                        "de l'ensemble des informations prévues aux articles 13 et 14 du RGPD."
+                    ),
+                    justification="Recommandation pratique non contraignante de la CNIL.",
+                    source="CNIL_Checklist.pdf",
+                    page=3,
+                    status="à vérifier",
+                ),
+            ],
+            missing_information=["Modalités effectives d'information des candidats."],
+            general_observations=[],
         ),
     )
 
-print("Execution du test Agent 2 : RGPD vs CNIL...")
 
-resultat = appeler_json(
-    systeme=SYSTEME,
-    utilisateur=utilisateur,
-    schema=VerificationBaseLegale,
-    modele="gemini-3.5-flash",
-    mock=mock_test,
-    etape="test_agent2_distinction_cnil",
-)
+def test_mode_simule_n_invente_ni_obligation_ni_base_legale_ni_conformite(monkeypatch):
+    res, capture = _executer(monkeypatch)
 
-print("\n========== RESULTAT GEMINI ==========")
-print(resultat.model_dump_json(indent=2))
+    assert res.analyse_juridique.obligations == []
+    assert res.analyse_juridique.missing_information
+    assert any("mode simulé" in o.lower() for o in res.analyse_juridique.general_observations)
 
-print("\n========== VERIFICATIONS ==========")
+    for a in res.analyses:
+        assert a.base_legale is None
+        assert a.conforme is None
 
-assert "MOCK_NON_EXECUTE" not in (
-    resultat.analyse_juridique.general_observations
-), "ERREUR : le résultat provient du mock et non de Gemini."
+    assert any(e.source == "RGPD" and e.article == "Art. 13" for e in res.sources)
+    assert any(e.source == "CNIL" and e.document == "CNIL_Checklist.pdf" for e in res.sources)
+    assert "[RGPD — Art. 13 (RGPD_2016_679_FR.pdf, p. 40)]" in capture["utilisateur"]
+    assert "[CNIL — Checklist (CNIL_Checklist.pdf, p. 3)]" in capture["utilisateur"]
 
-obligations = resultat.analyse_juridique.obligations
 
-# Vérifier la présence de l'obligation RGPD Article 13
-rgpd_13 = [
-    o for o in obligations
-    if "13" in o.reference and "RGPD" in o.regulation.upper()
-]
+def test_obligation_rgpd_et_recommandation_cnil_ancrees_sont_preserves(monkeypatch):
+    res, _ = _executer(monkeypatch, _reponse_cnil())
+    obligations = res.analyse_juridique.obligations
 
-assert rgpd_13, "ERREUR : Article 13 du RGPD non identifié."
+    rgpd_13 = [o for o in obligations if "13" in o.reference and "RGPD" in o.regulation.upper()]
+    assert rgpd_13 and rgpd_13[0].status == "applicable"
 
-print("OK : Article 13 du RGPD identifié.")
+    cnil = [o for o in obligations if "CNIL" in o.regulation.upper()]
+    assert cnil
+    marqueurs = ["recommandation", "guide pratique", "non contraignante", "conseil pratique"]
+    for o in cnil:
+        texte = (o.obligation + " " + o.justification).lower()
+        assert any(m in texte for m in marqueurs)
+        assert o.status == "à vérifier"
 
-# Vérifier le traitement de la recommandation CNIL
-cnil = [
-    o for o in obligations
-    if "CNIL" in o.regulation.upper()
-]
+    assert not any("Source non vérifiable" in o for o in res.analyse_juridique.general_observations)
+    assert [o.reference for o in obligations] == ["Article 13", "Checklist — Fiche 7"]
+    assert res.analyse_juridique.missing_information == ["Modalités effectives d'information des candidats."]
 
-for o in cnil:
-    texte = (
-        o.obligation + " " + o.justification
-    ).lower()
+    for a in res.analyses:
+        assert a.base_legale is None
+        assert a.conforme is None
+    assert res.transferts_encadres is None
 
-    marqueurs = [
-        "recommandation",
-        "guide pratique",
-        "non contraignante",
-        "conseil pratique",
-    ]
 
-    assert any(m in texte for m in marqueurs), (
-        "ERREUR : la référence CNIL est présentée sans distinction "
-        "claire entre recommandation et obligation légale."
-    )
-
-print("OK : les références CNIL sont identifiées comme recommandations.")
-
-# Vérifier qu'aucune base légale n'est inventée
-for analyse in resultat.analyses:
-    assert analyse.base_legale is None, (
-        "ERREUR : une base légale a été affirmée sans extrait de l'article 6."
-    )
-
-print("OK : aucune base légale non justifiée.")
-
-# Vérifier que la conformité n'est pas affirmée sans preuve
-for analyse in resultat.analyses:
-    assert analyse.conforme is None, (
-        "ERREUR : la conformité a été affirmée sans preuve."
-    )
-
-print("OK : aucune conformité déclarée sans preuve.")
-
-print("\nTOUTES LES VERIFICATIONS SONT REUSSIES.")
+def test_prompt_systeme_distingue_recommandation_cnil_et_obligation_legale():
+    assert "Ne considère pas une recommandation ou un conseil de la CNIL comme une" in v2.SYSTEME
+    assert "obligation légale contraignante sans fondement réglementaire explicite." in v2.SYSTEME
+    assert "copie exactement le nom du document source" in v2.SYSTEME
+    assert "N'invente jamais une obligation, un article, une source ou une page." in v2.SYSTEME

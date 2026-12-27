@@ -3,13 +3,15 @@
 - Itération 0 : rédige un PREMIER BROUILLON (et non « l'AIPD parfaite », Chapitre 1 §6.2).
 - Itérations suivantes : réécrit en appliquant la critique (erreurs détectées par le code).
 - Le LLM RÉDIGE, le CODE FINALISE : le code ajoute le calendrier AI Act, la note art. 22,
-  le statut du dossier (prêt ou sous réserve) et les risques résiduels. Le LLM n'écrit ni date
-  réglementaire, ni conclusion sur la validation, ni niveau résiduel.
+  le statut de l'analyse à la rédaction (non validée, sous réserve) et les risques résiduels. Le LLM n'écrit
+  ni date réglementaire, ni conclusion sur la validation, ni niveau résiduel.
 Modèle : GRAND (rédaction, raisonnement).
 """
 import re
 
 import config
+from agents.cartographe import questions_supervision_humaine
+from agents.heuristiques import norm
 from core.llm import appeler_json
 from schemas.audit import AIPD, INCONNU, SECTIONS_AIPD, EtatAudit, SectionAIPD
 from rag.search import articles_connus, formater_extraits, rechercher
@@ -43,6 +45,7 @@ REFERENCES = {
     ("AI Act", "14"): "contrôle humain",
     ("AI Act", "15"): "exactitude, robustesse, cybersécurité",
     ("AI Act", "26"): "obligations des déployeurs",
+    ("AI Act", "50"): "transparence (interaction directe avec des personnes, contenus synthétiques)",
 }
 
 SYSTEME = f"""Tu es le Rédacteur-AIPD. Tu rédiges une analyse d'impact relative à la protection des données
@@ -61,12 +64,24 @@ Règles strictes :
   d'adéquation puis garanties appropriées, si ces articles sont autorisés). Si le système classe ou évalue
   des personnes, décris la supervision humaine de la cartographie mais NE CONCLUS PAS sur l'art. 22 :
   une note (constat ou point à confirmer) est ajoutée automatiquement.
+- Transferts vers les États-Unis : n'affirme jamais l'absence de décision d'adéquation (le EU-US Data
+  Privacy Framework du 10 juillet 2023 couvre les organisations américaines certifiées) et ne suppose
+  pas qu'un fournisseur, notamment OpenAI, est certifié. Écris : « Vérifier si le destinataire est
+  certifié au EU-US Data Privacy Framework (art. 45 RGPD) ; à défaut, prévoir des garanties au titre
+  de l'art. 46 RGPD. » Cette règle s'applique aux sections 2, 3 et 5 ainsi qu'aux mesures.
 - Si la supervision humaine est « non », ne dis jamais que le contrôle humain est assuré.
+- Si la supervision humaine est « inconnu », écris qu'elle est à préciser, sans parler de « supervision
+  décrite » ni de « couverture de la supervision ».
 - Cite la sécurité du traitement pour les mesures techniques si l'article est autorisé.
+- Section 3 : ne présente jamais les risques comme « couverts », « maîtrisés » ou « sous contrôle » :
+  les risques résiduels ne sont pas évalués. Indique que les mesures sont prévues et que leur efficacité
+  reste à évaluer.
+- Section 4 : reprends exactement les obligations présentes dans evaluation.obligations_ai_act, sans en
+  ajouter ni en retirer ; si une obligation mentionne une applicabilité à confirmer, présente-la ainsi.
 - Section 5 : reprends sous forme d'actions chaque point de la liste « Points à traiter » fournie,
   ainsi que les mesures de l'évaluation.
-- Section 6 : n'écris JAMAIS que le dossier est « prêt » ou « validé » : le statut est ajouté
-  automatiquement et la validation est faite ensuite par un humain.
+- Section 6 : n'écris JAMAIS que le dossier est « prêt », « validé » ou « conforme » : le statut est
+  ajouté automatiquement et la validation est faite ensuite par un humain.
   N'affirme pas qu'une consultation préalable de l'autorité de contrôle est exclue.
 - risques_residuels : laisse cette chaîne VIDE, elle est générée automatiquement.
 - N'indique AUCUNE date d'entrée en application de l'AI Act : le calendrier est ajouté automatiquement.
@@ -75,7 +90,8 @@ Règles strictes :
 
 MARQUEUR_ART22 = "\nPoint à confirmer (art. 22 RGPD)"
 MARQUEUR_ART22_CONSTAT = "\nConstat (art. 22 RGPD)"
-MARQUEUR_STATUT = "\nStatut du dossier :"
+MARQUEUR_VERDICT_AIPD = "\nVerdict AIPD (calculé par le code) :"
+MARQUEUR_STATUT = "\nStatut de l'analyse à la rédaction :"
 
 
 def _references_autorisees() -> str:
@@ -116,10 +132,21 @@ def note_art22(etat: EtatAudit) -> str:
                 "un contrat, le responsable du traitement doit prévoir au minimum le droit d'obtenir une "
                 "intervention humaine, d'exprimer son point de vue et de contester la décision. "
                 "L'applicabilité de l'exception relève du DPO.")
-    return ("Point à confirmer (art. 22 RGPD) : la supervision humaine décrite ne précise pas si elle couvre aussi "
-            "les personnes écartées ou moins bien classées par le système." + decrite +
-            " Si elle ne les couvre pas, le caractère exclusivement automatisé de ces décisions doit être "
-            "analysé avant validation.")
+    description = getattr(getattr(etat, "entree", None), "description", "") or ""
+    questions = questions_supervision_humaine(str(description))
+    if sup.presente == "inconnu":
+        constat = ("Point à confirmer (art. 22 RGPD) : la supervision humaine est à préciser : les informations "
+                   "fournies ne permettent pas de savoir si elle couvre aussi les personnes écartées ou moins bien "
+                   "classées, ni si elle constitue une intervention humaine effective.")
+    else:
+        constat = ("Point à confirmer (art. 22 RGPD) : la supervision humaine décrite ne précise pas si elle couvre aussi "
+                   "les personnes écartées ou moins bien classées, ni si elle constitue une intervention humaine effective.")
+    return (constat
+            + decrite +
+            " Informations manquantes à préciser, sans présumer des réponses : " + " ".join(questions) +
+            " Si la supervision ne couvre pas ces décisions ou ne permet pas une intervention humaine effective, "
+            "le caractère exclusivement automatisé de ces décisions doit être analysé au regard de l'art. 22 RGPD "
+            "avant validation.")
 
 
 def points_a_traiter(etat: EtatAudit) -> list[str]:
@@ -139,7 +166,10 @@ def points_a_traiter(etat: EtatAudit) -> list[str]:
         pts.append("décisions exclusivement automatisées : garanties de l'art. 22 RGPD à mettre en place "
                    "(intervention humaine, expression du point de vue, contestation)")
     elif art22_a_confirmer(etat):
-        pts.append("couverture de la supervision humaine à confirmer (art. 22 RGPD)")
+        if c.supervision_humaine.presente == "inconnu":
+            pts.append("supervision humaine à préciser (art. 22 RGPD)")
+        else:
+            pts.append("couverture de la supervision humaine à confirmer (art. 22 RGPD)")
     if ev.niveau_ai_act == "haut_risque" and c.supervision_humaine.presente == "non":
         pts.append("absence de contrôle humain décrite : écart avec l'art. 14 AI Act (système à haut risque)")
     if c.informations_manquantes:
@@ -147,22 +177,148 @@ def points_a_traiter(etat: EtatAudit) -> list[str]:
     return pts
 
 
+STATUT_NON_VALIDE = (
+    "Statut de l'analyse à la rédaction : non validée, sous réserve. Ce rapport constitue une analyse préparatoire "
+    "et ne constitue pas une validation de conformité. La décision finale appartient au responsable du "
+    "traitement après examen des réserves et avis du DPO."
+)
+
+
 def statut_dossier(points: list[str]) -> str:
     if points:
-        return ("Statut du dossier : validation sous réserve. Points à traiter avant validation : "
+        return (STATUT_NON_VALIDE + " Réserves et points à traiter : "
                 + " ; ".join(points) + ".")
-    return "Statut du dossier : prêt pour validation par le responsable du traitement après avis du DPO."
+    return (STATUT_NON_VALIDE
+            + " Aucun point bloquant identifié : dossier à soumettre à la validation humaine.")
+
+
+def verdict_aipd_texte(etat: EtatAudit) -> str:
+    """Verdict AIPD calculé par l'Agent 3, injecté par le code dans la section 6."""
+    ev = etat.evaluation
+    motif = str(getattr(ev, "motif_aipd", "") or "").strip().rstrip(".").strip()
+    suffixe = f" Motif : {motif}." if motif else ""
+    if ev.aipd_obligatoire:
+        return f"{MARQUEUR_VERDICT_AIPD} L'AIPD est obligatoire au titre de l'art. 35 RGPD.{suffixe}"
+    return f"{MARQUEUR_VERDICT_AIPD} L'AIPD n'est pas obligatoire mais recommandée.{suffixe}"
+
+
+_AIPD_MENTION = re.compile(r"\b(?:aipd|analyse d.impact)\b", re.I)
+_AIPD_OBLIGATOIRE = re.compile(r"obligatoir", re.I)
+_AIPD_NEGATION = re.compile(r"\b(?:non|pas|nullement)\b[^.;\n]{0,40}$", re.I)
+_AIPD_FACULTATIVE = re.compile(r"\bfacultative\b", re.I)
+
+
+def _verdict_aipd_phrase(phrase: str) -> tuple[bool, bool]:
+    t = phrase.lower().replace("’", "'")
+    oblig = non_oblig = False
+    for mention in _AIPD_MENTION.finditer(t):
+        segment = t[mention.end():]
+        for mot in _AIPD_OBLIGATOIRE.finditer(segment):
+            avant = segment[max(0, mot.start() - 45):mot.start()]
+            if _AIPD_NEGATION.search(avant):
+                non_oblig = True
+            else:
+                oblig = True
+        if _AIPD_FACULTATIVE.search(segment):
+            non_oblig = True
+    return oblig, non_oblig
+
+
+def _sans_verdict_aipd_contraire(texte: str, obligatoire: bool) -> str:
+    """Retire de la section 6 les phrases de verdict contraires au calcul de l'Agent 3."""
+    phrases = re.split(r"(?<=[.!?])\s+", texte.strip())
+    gardees = []
+    for phrase in phrases:
+        dit_oblig, dit_non_oblig = _verdict_aipd_phrase(phrase)
+        if (obligatoire and dit_non_oblig) or (not obligatoire and dit_oblig):
+            continue
+        gardees.append(phrase)
+    return " ".join(gardees)
+
+
+PHRASE_ADEQUATION_ETATS_UNIS = (
+    "Vérifier si le destinataire est certifié au EU-US Data Privacy Framework (art. 45 RGPD) ; "
+    "à défaut, prévoir des garanties au titre de l'art. 46 RGPD."
+)
+_ETATS_UNIS = re.compile(r"\b(?:etats[- ]?unis|usa|united\s+states|amerique)\b")
+_ABSENCE_ADEQUATION = re.compile(
+    r"\b(?:absence|inexistence|defaut|depourvu)\b[^.;!?\n]{0,50}"
+    r"\b(?:adequation|niveau\s+de\s+protection\s+adequat)\b"
+    r"|\b(?:aucune?|pas|jamais|sans|ni)\b[^.;!?\n]{0,45}"
+    r"\b(?:adequation|niveau\s+de\s+protection\s+adequat)\b"
+    r"|\b(?:adequation|niveau\s+de\s+protection\s+adequat)\b[^.;!?\n]{0,35}"
+    r"\b(?:inexistante?s?|absente?s?|nulle?s?|non\s+applicable|n[' ]est\s+pas)\b"
+)
+
+
+def _transfert_vers_etats_unis(etat: EtatAudit) -> bool:
+    """Vrai si la cartographie ou la description mentionne les États-Unis."""
+    c = getattr(etat, "cartographie", None)
+    if c is None:
+        return False
+    morceaux = []
+    for f in getattr(c, "flux", []) or []:
+        morceaux += [getattr(f, "destination_pays", ""), getattr(f, "destination", ""),
+                     getattr(f, "description", "")]
+    for x in getattr(c, "composants_ia_detail", []) or []:
+        morceaux += [getattr(x, "pays_hebergement", ""), getattr(x, "nom", "")]
+    for s in getattr(c, "stockage", []) or []:
+        morceaux.append(getattr(s, "pays", ""))
+    entree = getattr(etat, "entree", None)
+    morceaux += [getattr(entree, "pays_hebergement", "") or "", getattr(entree, "description", "") or ""]
+    return bool(_ETATS_UNIS.search(norm(" ".join(str(m or "") for m in morceaux))))
+
+
+def _phrase_affirme_absence_adequation(phrase: str, transfert_us: bool) -> bool:
+    t = norm(str(phrase or ""))
+    if not _ABSENCE_ADEQUATION.search(t):
+        return False
+    return transfert_us or bool(_ETATS_UNIS.search(t)) or "openai" in t
+
+
+def _neutraliser_adequation_us(texte: str, transfert_us: bool) -> str:
+    """Remplace toute phrase affirmant l'absence d'adéquation pour les États-Unis par la vérification DPF."""
+    brut = str(texte or "")
+    if not brut.strip():
+        return texte
+    phrases = re.split(r"(?<!art\.)(?<=[.!?])\s+", brut.strip())
+    if not any(_phrase_affirme_absence_adequation(p, transfert_us) for p in phrases):
+        return texte
+    deja = PHRASE_ADEQUATION_ETATS_UNIS in brut
+    gardees = []
+    inseree = deja
+    for phrase in phrases:
+        if phrase and _phrase_affirme_absence_adequation(phrase, transfert_us):
+            if not inseree:
+                gardees.append(PHRASE_ADEQUATION_ETATS_UNIS)
+                inseree = True
+            continue
+        if phrase:
+            gardees.append(phrase)
+    if not inseree:
+        gardees.append(PHRASE_ADEQUATION_ETATS_UNIS)
+    return " ".join(gardees).strip()
 
 
 def risques_residuels_texte(etat: EtatAudit) -> str:
     """Les niveaux initiaux sont calculés ; le niveau résiduel n'est PAS évalué par le système."""
     ev = etat.evaluation
-    lignes = [
-        f"{LIBELLES_RISQUE[r.type]} : niveau initial {r.niveau} (gravité {r.gravite}/4, vraisemblance "
-        f"{r.vraisemblance}/4). Mesures prévues : {', '.join(r.mesures)}. "
-        "Niveau résiduel : non évalué, à déterminer par le DPO après mise en œuvre effective des mesures."
-        for r in ev.proposition.risques
-    ]
+    transfert_us = _transfert_vers_etats_unis(etat)
+    lignes = []
+    for r in ev.proposition.risques:
+        mesures = [str(m).strip() for m in r.mesures if str(m).strip()]
+        remplacee = any(_phrase_affirme_absence_adequation(m, transfert_us) for m in mesures)
+        gardees = [m for m in mesures if not _phrase_affirme_absence_adequation(m, transfert_us)]
+        morceaux = []
+        if gardees:
+            morceaux.append("Mesures prévues : " + ", ".join(gardees) + ".")
+        if remplacee and not any(PHRASE_ADEQUATION_ETATS_UNIS in m for m in gardees):
+            morceaux.append(PHRASE_ADEQUATION_ETATS_UNIS)
+        morceaux.append("Niveau résiduel : non évalué, à déterminer par le DPO après mise en œuvre effective des mesures.")
+        lignes.append(
+            f"{LIBELLES_RISQUE[r.type]} : niveau initial {r.niveau} (gravité {r.gravite}/4, vraisemblance "
+            f"{r.vraisemblance}/4). " + " ".join(morceaux)
+        )
     fin = ("Le niveau résiduel n'est pas calculé par le système : il dépend de la mise en œuvre réelle "
            "des mesures.")
     if ev.niveau_risque_global == "élevé":
@@ -183,6 +339,131 @@ def _sans_phrases(texte: str, motifs: tuple[str, ...]) -> str:
     return " ".join(p for p in phrases if not any(re.search(m, p, re.I) for m in motifs))
 
 
+PHRASE_MESURES_A_EVALUER = (
+    "Les mesures techniques et organisationnelles prévues visent à réduire ces risques ; leur efficacité "
+    "reste à évaluer par le DPO après mise en œuvre effective."
+)
+
+_CLAIMS_COUVERTURE_RISQUES = (
+    (re.compile(
+        r"\b(?:ces\s+)?risques?\b[^.;!?\n]{0,100}?\b(?:sont|est|seront|sera|semble(?:nt)?|restent?|"
+        r"deviennent?|devient)\s+(?:[^.;!?\n]{0,25}\s+)?(?:couverts?|couverte?s?|ma[iî]tris[ée]e?s?|"
+        r"sous\s+contr[oô]le|neutralis[ée]e?s?|[ée]limin[ée]e?s?|acceptables?|nuls?|inexistants?|"
+        r"n[ée]gligeables?)\b"), True),
+    (re.compile(
+        r"\b(?:risques?\s+r[ée]siduels?|risque\s+r[ée]siduel|niveau\s+r[ée]siduel)\b[^.;!?\n]{0,60}?"
+        r"\b(?:ma[iî]tris[ée]e?s?|couverts?|couverte?s?|sous\s+contr[oô]le|faibles?|acceptables?|nuls?|"
+        r"inexistants?|n[ée]gligeables?)\b"), True),
+    (re.compile(
+        r"\b(?:mesures?|dispositifs?|contr[oô]les?)\b[^.;!?\n]{0,80}?\b(?:couvrent|ma[iî]trisent|"
+        r"neutralisent|[ée]liminent|garantissent|assurent|permettent\s+de\s+(?:couvrir|ma[iî]triser|"
+        r"neutraliser|[ée]liminer|garantir|assurer))\b[^.;!?\n]{0,60}?\b(?:risques?|menaces?)\b"), True),
+    (re.compile(
+        r"\b(?:couverture|ma[iî]trise|neutralisation|[ée]limination|r[ée]duction)\b[^.;!?\n]{0,50}?"
+        r"\b(?:des\s+risques?|du\s+risque)\b[^.;!?\n]{0,30}?\b(?:est|sont|sera|seront|semble)\s+"
+        r"(?:[^.;!?\n]{0,15}\s+)?(?:assur[ée]e?s?|garantie?s?|compl[eè]te?s?|totale?s?)\b"), True),
+    (re.compile(
+        r"\bgr[aâ]ce\s+(?:à|a)\s+(?:ces\s+)?mesures\b[^.;!?\n]{0,60}?\b(?:les\s+)?risques?\b"
+        r"[^.;!?\n]{0,30}?\b(?:sont|seront|deviennent)\s+(?:[^.;!?\n]{0,15}\s+)?"
+        r"(?:couverts?|ma[iî]tris[ée]e?s?|nuls?|neutralis[ée]e?s?)\b"), True),
+    (re.compile(
+        r"\b(?:mesures?|dispositifs?)\b[^.;!?\n]{0,80}?\b(?:r[ée]duisent|ram[eè]nent)\b"
+        r"[^.;!?\n]{0,40}?\brisques?\b[^.;!?\n]{0,30}?\b(?:à|a)\s+un\s+niveau\s+"
+        r"(?:acceptable|faible|n[ée]gligeable)\b"), True),
+    # « aucun risque résiduel », « pas de risque résiduel » : affirmation de niveau résiduel nul.
+    (re.compile(r"\b(?:aucun|pas\s+de|sans)\s+(?:risque\s+r[ée]siduel|risques\s+r[ée]siduels)\b"), False),
+)
+_NEGATION_CLAIM = re.compile(
+    r"\b(?:ne|n[' ])\b[^.;!?\n]{0,40}\b(?:pas|aucun\w*|jamais)\b|\b(?:pas|non|jamais)\b")
+
+
+def _phrase_affirme_couverture(phrase: str) -> bool:
+    t = norm(phrase)
+    for motif, sensible_negation in _CLAIMS_COUVERTURE_RISQUES:
+        for m in motif.finditer(t):
+            if sensible_negation and _NEGATION_CLAIM.search(m.group(0)):
+                continue
+            return True
+    return False
+
+
+def affirmations_couverture_risques(texte: str) -> list[str]:
+    """Phrases affirmant une couverture ou maîtrise des risques alors que le résiduel n'est pas évalué."""
+    phrases = re.split(r"(?<=[.!?])\s+", str(texte or "").strip())
+    return [p for p in phrases if p and _phrase_affirme_couverture(p)]
+
+
+def _neutraliser_couverture_s3(texte: str) -> str:
+    phrases = re.split(r"(?<=[.!?])\s+", str(texte or "").strip())
+    gardees: list[str] = []
+    retiree = False
+    for phrase in phrases:
+        if phrase and _phrase_affirme_couverture(phrase):
+            retiree = True
+        elif phrase:
+            gardees.append(phrase)
+    if retiree:
+        gardees.append(PHRASE_MESURES_A_EVALUER)
+    return " ".join(gardees).strip()
+
+
+_ART50_MENTION = re.compile(r"\bart(?:icle)?s?\.?\s*50\b", re.I)
+_ART50_DOUTE = re.compile(r"\b(?:confirmer|incertain|eventuel|hypoth|sous reserve|non etabli)\b")
+_ART50_S4_A_CONFIRMER = (
+    "Applicabilité de l'art. 50 AI Act : à confirmer. Les éléments fournis ne permettent pas "
+    "d'établir une interaction directe avec des personnes ni une génération de contenu synthétique.")
+
+
+def _art50_est_applicable(etat: EtatAudit) -> bool:
+    ev = getattr(etat, "evaluation", None)
+    obligations = getattr(ev, "obligations_ai_act", []) or []
+    for o in obligations:
+        t = norm(str(o))
+        if _ART50_MENTION.search(t) and not ("confirmer" in t and "applicabilite" in t):
+            return True
+    return False
+
+
+def _neutraliser_art50_non_etaye(aipd: AIPD, etat: EtatAudit) -> None:
+    if _art50_est_applicable(etat):
+        return
+    s4 = _section(aipd, 4)
+    if s4 is None:
+        return
+    phrases = re.split(r"(?<!art\.)(?<=[.!?])\s+", s4.contenu.strip(), flags=re.I)
+    gardees: list[str] = []
+    retiree = False
+    for phrase in phrases:
+        tn = norm(phrase)
+        if phrase and _ART50_MENTION.search(tn) and not _ART50_DOUTE.search(tn):
+            retiree = True
+            continue
+        if phrase:
+            gardees.append(phrase)
+    a_doute = any(_ART50_MENTION.search(norm(p)) and _ART50_DOUTE.search(norm(p)) for p in gardees)
+    if retiree:
+        if not a_doute:
+            gardees.append(_ART50_S4_A_CONFIRMER)
+        s4.contenu = " ".join(gardees).strip()
+    elif not a_doute:
+        s4.contenu = (s4.contenu.rstrip() + "\n" + _ART50_S4_A_CONFIRMER).strip()
+
+
+def _completer_obligations_section4(aipd: AIPD, etat: EtatAudit) -> None:
+    s4 = _section(aipd, 4)
+    if s4 is None:
+        return
+    ev = getattr(etat, "evaluation", None)
+    obligations = [str(o).strip() for o in (getattr(ev, "obligations_ai_act", []) or []) if str(o).strip()]
+    if not obligations:
+        return
+    present = norm(s4.contenu)
+    manquantes = [o for o in obligations if norm(o) not in present]
+    if manquantes:
+        s4.contenu = (s4.contenu.rstrip() + "\nObligations AI Act (reprises de l'évaluation) : "
+                      + " ; ".join(manquantes) + ".")
+
+
 def _ajouter_calendrier(aipd: AIPD, etat: EtatAudit) -> None:
     """Le CODE ajoute le calendrier AI Act à la section 4 (sans doublon)."""
     texte = etat.evaluation.calendrier_ai_act
@@ -192,10 +473,20 @@ def _ajouter_calendrier(aipd: AIPD, etat: EtatAudit) -> None:
 
 
 def finaliser(aipd: AIPD, etat: EtatAudit) -> AIPD:
-    """Le code garantit libellés, art. 22, statut du dossier, risques résiduels et calendrier (idempotent)."""
+    """Le code garantit libellés, section 3, art. 22, section 4, statut, risques résiduels et calendrier (idempotent)."""
+    transfert_us = _transfert_vers_etats_unis(etat)
     for section in aipd.sections:
         section.contenu = section.contenu.replace("haut_risque", "haut risque")
+        section.contenu = _neutraliser_adequation_us(section.contenu, transfert_us)
     aipd.risques_residuels = risques_residuels_texte(etat)
+
+    s2 = _section(aipd, 2)
+    if s2 is not None and transfert_us and PHRASE_ADEQUATION_ETATS_UNIS not in s2.contenu:
+        s2.contenu = (s2.contenu.rstrip() + " " + PHRASE_ADEQUATION_ETATS_UNIS).strip()
+
+    s3 = _section(aipd, 3)
+    if s3 is not None:
+        s3.contenu = _neutraliser_couverture_s3(s3.contenu)
 
     s2 = _section(aipd, 2)
     if s2 is not None and art22_a_confirmer(etat):
@@ -205,11 +496,22 @@ def finaliser(aipd: AIPD, etat: EtatAudit) -> AIPD:
         base = _sans_phrases(base, (r"exclusivement automatis", r"[ée]carte le caract[èe]re"))
         s2.contenu = (base + "\n" + note_art22(etat)).strip()
 
+    _neutraliser_art50_non_etaye(aipd, etat)
+    _completer_obligations_section4(aipd, etat)
+
     s6 = _section(aipd, 6)
     if s6 is not None:
         base = s6.contenu.split(MARQUEUR_STATUT)[0]
-        base = _sans_phrases(base, (r"pr[êe]te? pour validation", r"jug[ée]e? pr[êe]te?", r"est valid[ée]e?\b"))
-        s6.contenu = (base + "\n" + statut_dossier(points_a_traiter(etat))).strip()
+        base = base.split(MARQUEUR_VERDICT_AIPD)[0]
+        base = _sans_phrases(base, (
+            r"pr[êe]te? pour validation", r"jug[ée]e? pr[êe]te?", r"est valid[ée]e?\b",
+            r"\b(?:dossier|syst[èe]me|traitement)\b[^.;\n]{0,40}\b(?:est|semble|sera|sont)\b[^.;\n]{0,20}\bconformes?\b",
+            r"\bconformit[ée]\b[^.;\n]{0,25}\b(?:est\s+)?(?:garantie|assur[ée]e|attest[ée]e|d[ée]montr[ée]e|valid[ée]e)\b",
+            r"\b(?:certifi[ée]e?|d[ée]clar[ée]e?)\s+conformes?\b",
+        ))
+        base = _sans_verdict_aipd_contraire(base, bool(etat.evaluation.aipd_obligatoire))
+        s6.contenu = (base.rstrip() + "\n" + verdict_aipd_texte(etat)
+                      + "\n" + statut_dossier(points_a_traiter(etat))).strip()
 
     _ajouter_calendrier(aipd, etat)
     return aipd
@@ -264,6 +566,8 @@ def _brouillon_mock(etat: EtatAudit, imparfait: bool) -> AIPD:
             "Validation par le responsable du traitement après avis du DPO.")),
     ]
     cites = ["art. 5 RGPD", "art. 6 RGPD", "art. 22 RGPD", "art. 35 RGPD", "art. 6 AI Act", "art. 14 AI Act"]
+    if any("art. 50" in o for o in ev.obligations_ai_act):
+        cites.append("art. 50 AI Act")
     if imparfait:
         del sections[3]                          # défaut 1 : section AI Act oubliée
         sections[0].contenu += " Voir aussi art. 112 RGPD."   # défaut 2 : article inexistant

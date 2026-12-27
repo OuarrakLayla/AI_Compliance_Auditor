@@ -2,9 +2,10 @@
 langgraph
 pydantic>=2
 python-dotenv
-# LLM (Groq par défaut ; mode simulé sans clé)
+# LLM (Gemini par défaut, Groq en secours ; mode simulé sans clé)
+google-genai
 groq
-# RAG (dépôt d'origine)
+# RAG : BM25 sur le corpus structuré + base vectorielle Chroma / FastEmbed
 pypdf
 langchain-text-splitters
 langchain-chroma
@@ -16,4 +17,3 @@ flask
 reportlab
 # Tests
 pytest
-google-genai

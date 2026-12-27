@@ -13,7 +13,8 @@ DOSSIER_DOCUMENTS = RACINE / "documents"
 DOSSIER_TRACES = RACINE / "traces"
 DOSSIER_RAPPORTS = RACINE / "reports" / "output"
 FICHIER_REVUE = RACINE / "reports" / "file_revue.json"
-DOSSIER_CHROMA = RACINE / "chroma_db_local"
+# Base vectorielle structurée du RAG (lue par rag/search.py et rag/retriever.py, construite par rag/build_structured_vector_db.py)
+DOSSIER_CHROMA = RACINE / "chroma_db_structured"
 FICHIER_CACHE_CORPUS = RACINE / ".cache_corpus.json"
 
 # Clés API
@@ -60,3 +61,12 @@ RAG_BACKEND = os.getenv("RAG_BACKEND", "auto").strip().lower()
 TOP_K_RAG = int(os.getenv("TOP_K_RAG", "4"))
 MAX_ITERATIONS_REFLEXION = int(os.getenv("MAX_ITERATIONS_REFLEXION", "2"))
 MAX_REESSAIS_JSON = int(os.getenv("MAX_REESSAIS_JSON", "2"))
+
+
+def _booleen(valeur: str) -> bool:
+    return valeur.strip().lower() in ("1", "true", "oui", "yes", "on")
+
+
+# Interface Flask (démonstration locale). Sans clé, app.py génère une clé aléatoire éphémère.
+FLASK_SECRET_KEY = os.getenv("FLASK_SECRET_KEY", "").strip()
+FLASK_DEBUG = _booleen(os.getenv("FLASK_DEBUG", ""))

@@ -3,9 +3,6 @@
 Tout est simulé : aucun appel réseau, aucun appel Gemini.
 """
 import json
-import os
-
-os.environ["LLM_MODE"] = "mock"
 
 import pytest  # noqa: E402
 from pydantic import BaseModel, ValidationError  # noqa: E402
@@ -143,7 +140,19 @@ def test_boucle_de_reflexion_bornee(monkeypatch, sans_fichiers):
     etat = graph.auditer(DESC)
     assert etat.erreur is None
     assert etat.iteration == config.MAX_ITERATIONS_REFLEXION + 1
+    assert len(etat.critiques) == config.MAX_ITERATIONS_REFLEXION + 1
     assert not etat.critiques[-1].ok          # erreur non résolue : visible pour le relecteur
+
+
+def test_reflexion_corrige_la_critique_et_finit_dans_la_limite(monkeypatch, sans_fichiers):
+    monkeypatch.setattr(config, "MAX_ITERATIONS_REFLEXION", 1)
+    verdicts = iter([["Le niveau AI Act calculé est absent."], []])
+    monkeypatch.setattr(critique, "verifier", lambda aipd, etat: next(verdicts))
+    etat = graph.auditer(DESC)
+    assert etat.erreur is None
+    assert len(etat.critiques) == 2
+    assert not etat.critiques[0].ok and etat.critiques[-1].ok
+    assert etat.iteration == 2 == config.MAX_ITERATIONS_REFLEXION + 1
 
 
 @pytest.mark.parametrize("iteration, ok, attendu", [
@@ -208,6 +217,19 @@ def test_article_inconnu_ai_act_detecte():
     etat = _etat(_carto())
     aipd = AIPD(titre="t", sections=[SectionAIPD(titre=SECTIONS_AIPD[0], contenu="Voir art. 999 AI Act. " * 3)])
     assert "art. 999 AI Act" in " ".join(verifier(aipd, etat))
+
+
+def test_remarques_llm_optionnelles_ne_bloquent_pas_la_critique(monkeypatch):
+    monkeypatch.setattr(config, "LLM_MODE", "reel")
+
+    def indisponible(**kwargs):
+        raise RuntimeError("Gemini indisponible")
+
+    monkeypatch.setattr(critique, "appeler_json", indisponible)
+    etat = _etat(_carto())
+    etat.aipd = AIPD(titre="t", sections=[SectionAIPD(titre=SECTIONS_AIPD[0], contenu="x" * 30)])
+    resultat = critique.executer(etat)
+    assert resultat["critiques"][-1].remarques_llm == []
 
 
 @pytest.mark.parametrize("phrase", [

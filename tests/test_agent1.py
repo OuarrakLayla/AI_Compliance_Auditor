@@ -1,11 +1,5 @@
 """Tests de l'Agent 1 (mode simulé) : prudence, tri-états, flux, garde-fous."""
-import os
-
-os.environ["LLM_MODE"] = "mock"
-
 import config  # noqa: E402
-
-config.LLM_MODE = "mock"
 
 from agents import cartographe as c  # noqa: E402
 from agents import heuristiques as h  # noqa: E402

@@ -61,6 +61,7 @@
 
   <!-- Formulaire principal -->
   <form method="post" action="{{ url_for('lancer_audit') }}" id="f">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <section class="carte" id="sec-infos">
       <div class="carte-header sep">
         <div class="carte-titre-bar"><h2>Informations générales</h2></div>

@@ -4,15 +4,9 @@ Aucun appel Gemini : la réponse du modèle est SIMULÉE (monkeypatch de `appele
 recherche réglementaire est BM25 (voir conftest.py). On teste ce que le code garantit, pas ce que
 dirait le modèle. Les cartographies viennent des tests de régression de l'Agent 1.
 """
-import os
-
-os.environ["LLM_MODE"] = "mock"
-
 import pytest  # noqa: E402
 
 import config  # noqa: E402
-
-config.LLM_MODE = "mock"
 
 from agents import verificateur_base_legale as v2  # noqa: E402
 from orchestration.graph import auditer  # noqa: E402
@@ -278,3 +272,50 @@ def test_art22_pas_de_recherche_si_negation_ou_aucun_indice(monkeypatch, texte):
 
 def test_art22_false_n_est_pas_modifie(monkeypatch):
     assert art22_recherche(monkeypatch, "Alertes automatiques.", False)[0] is False
+
+
+@pytest.mark.parametrize("texte", [
+    "Le système émet des alertes automatiques aux parents.",
+    "Le système effectue un tri automatique des CV.",
+    "Un classement automatique des candidats est réalisé.",
+    "Un score automatique est attribué aux dossiers.",
+    "Une décision automatique est prise.",
+    "Il n'y a pas de profilage, mais un tri automatique des CV est effectué.",
+])
+def test_art22_indices_etendus_recherche_sans_modifier_none(monkeypatch, texte):
+    cherche, carto, res = art22_recherche(monkeypatch, texte, None)
+    assert cherche
+    assert carto.decisions_automatisees is None
+    assert not any("Art. 22" in p for p in res.analyses[0].points_attention)
+    assert not any("Art. 22" in m for m in res.analyse_juridique.missing_information)
+
+
+@pytest.mark.parametrize("texte", [
+    "Le système ne prend aucune décision automatique.",
+    "Le système ne réalise aucun tri automatique des CV.",
+    "Aucun classement automatique n'est effectué.",
+    "Aucun score automatique n'est calculé.",
+    "Le système gère les dossiers clients.",
+])
+def test_art22_negations_et_absence_d_indice_ne_declenchent_rien(monkeypatch, texte):
+    cherche, carto, res = art22_recherche(monkeypatch, texte, None)
+    assert cherche is False
+    assert carto.decisions_automatisees is None
+    assert not any("Art. 22" in p for p in res.analyses[0].points_attention)
+    assert not any("Art. 22" in m for m in res.analyse_juridique.missing_information)
+
+
+def test_art22_indice_non_nie_dans_une_autre_phrase(monkeypatch):
+    texte = "Le système ne prend aucune décision automatique. Un tri automatique des CV est réalisé."
+    cherche, carto, res = art22_recherche(monkeypatch, texte, None)
+    assert cherche
+    assert carto.decisions_automatisees is None
+    assert not any("Art. 22" in p for p in res.analyses[0].points_attention)
+
+
+def test_art22_false_ne_declenche_aucune_recherche_ni_note(monkeypatch):
+    cherche, carto, res = art22_recherche(monkeypatch, "Tri automatique des CV.", False)
+    assert cherche is False
+    assert carto.decisions_automatisees is False
+    assert not any("Art. 22" in p for p in res.analyses[0].points_attention)
+    assert not any("Art. 22" in m for m in res.analyse_juridique.missing_information)

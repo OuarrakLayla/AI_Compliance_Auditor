@@ -46,7 +46,8 @@ def juger(etat: EtatAudit) -> int:
                  "chaque critère vaut 1 s'il est pleinement satisfait, 0 sinon. Ne calcule pas de total."),
         utilisateur=f"Verdicts attendus : {etat.evaluation.model_dump_json(exclude={'proposition'})}\n\n"
                     f"AIPD :\n{texte_complet(etat.aipd)}",
-        schema=GrilleAIPD, modele=config.MODELE_GRAND, mock=lambda: _grille_regles(etat), etape="juge")
+        schema=GrilleAIPD, modele=config.MODELE_GRAND, mock=lambda: _grille_regles(etat), etape="juge",
+        id_execution=etat.id_execution)
     return sum(grille.model_dump().values())   # la somme est faite par le CODE
 
 

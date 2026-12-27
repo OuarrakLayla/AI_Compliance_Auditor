@@ -1,15 +1,13 @@
 
-from pathlib import Path
-
 from langchain_community.embeddings.fastembed import FastEmbedEmbeddings
 from langchain_chroma import Chroma
 
+import config
 from rag.corpus import charger_corpus
 
 
-# Nouvelle base : on ne touche pas à chroma_db_local
-RACINE = Path(__file__).resolve().parent.parent
-CHROMA_DIR = str(RACINE / "chroma_db_structured")
+# Base vectorielle structurée (chemin centralisé dans config.DOSSIER_CHROMA)
+CHROMA_DIR = str(config.DOSSIER_CHROMA)
 
 COLLECTION_NAME = "regulatory_documents_structured"
 

@@ -5,9 +5,15 @@ Chaque étape écrit : horodatage, étape, modèle/outil, entrée, sortie, token
 import json
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
-from config import DOSSIER_TRACES
+import config
+
+
+def _dossier() -> Path:
+    # Lu à chaque appel : un test peut rediriger config.DOSSIER_TRACES vers tmp_path.
+    return Path(config.DOSSIER_TRACES)
 
 
 def _serialiser(obj: Any) -> Any:
@@ -30,7 +36,9 @@ def tracer(id_execution: str, etape: str, composant: str, entree: Any, sortie: A
         "entree": _serialiser(entree),
         "sortie": _serialiser(sortie),
     }
-    with open(DOSSIER_TRACES / f"{id_execution}.jsonl", "a", encoding="utf-8") as f:
+    dossier = _dossier()
+    dossier.mkdir(parents=True, exist_ok=True)
+    with open(dossier / f"{id_execution}.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(ligne, ensure_ascii=False, default=str) + "\n")
 
 
@@ -44,7 +52,7 @@ class Chrono:
 
 
 def lire_traces(id_execution: str) -> list[dict]:
-    chemin = DOSSIER_TRACES / f"{id_execution}.jsonl"
+    chemin = _dossier() / f"{id_execution}.jsonl"
     if not chemin.exists():
         return []
     with open(chemin, encoding="utf-8") as f:

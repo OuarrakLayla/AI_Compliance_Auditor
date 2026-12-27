@@ -4,15 +4,9 @@ Aucun appel Gemini : les sorties du LLM sont SIMULÉES (reprises des JSON réels
 les scénarios 2, 3 et 4 ; reconstituées pour 1 et 5) et passent par `executer`, donc par les
 garde-fous réels. On teste ce que le code garantit, pas ce que dit le modèle.
 """
-import os
-
-os.environ["LLM_MODE"] = "mock"
-
 import pytest  # noqa: E402
 
 import config  # noqa: E402
-
-config.LLM_MODE = "mock"
 
 from agents import cartographe as c  # noqa: E402
 from orchestration.graph import auditer  # noqa: E402
@@ -530,3 +524,76 @@ def test_fournisseur_sans_donnee_personnelle_non_concerne(monkeypatch):
 def test_fournisseur_localise_hors_ue_reste_confirme(monkeypatch):
     r = passer_par_agent1(monkeypatch, desc(1), llm_cas1())
     assert r.flux[1].hors_ue is True and r.flux[1].statut_transfert == "confirme"
+
+
+# --- Section 5 : données manifestement personnelles et données ambiguës ----------------------
+TEXTE_TRICV = (
+    "Application de tri automatique des CV pour le recrutement, hébergée aux États-Unis via OpenAI. "
+    "Les candidats envoient leur CV et leurs coordonnées par un formulaire en ligne. "
+    "Le système analyse les CV avec un modèle de langage et classe les candidats par pertinence. "
+    "Un recruteur valide chaque présélection avant tout contact avec les candidats. "
+    "Les données sont conservées 12 mois dans une base de données en France.")
+
+
+def _cartographie_tricv():
+    return Cartographie(
+        finalites=["Tri automatique des CV"],
+        donnees=[
+            donnee("CV", "contenu_utilisateur", pers="Candidats", source="Candidats"),
+            donnee("Coordonnées", "contact", pers="Candidats", source="Candidats"),
+            donnee("Classement par pertinence", "autre", pers="Candidats", source="Modele de langage"),
+            donnee("Données de formulaire", "autre", pers=INCONNU, source="Formulaire", statut="a_confirmer"),
+            donnee("Journaux de connexion", "connexion_technique", pers=INCONNU, source="Système",
+                   statut="a_confirmer"),
+            donnee("Adresse IP", "connexion_technique", pers=INCONNU, source="Serveur", statut="a_confirmer"),
+            donnee("Questions et conversations des utilisateurs", "contenu_utilisateur",
+                   pers="Utilisateurs", source="Chatbot"),
+        ],
+        flux=[flux("Candidats", "Application", None, INCONNU, "confirme")],
+        statut_donnees_personnelles="identifiees",
+        supervision_humaine=SupervisionHumaine(
+            presente="oui",
+            description="Un recruteur valide chaque présélection avant tout contact avec les candidats."),
+    )
+
+
+def test_s5_cv_coordonnees_et_classement_non_redemandes():
+    infos = c._informations_a_qualifier(_cartographie_tricv(), TEXTE_TRICV)
+    assert not any("« CV »" in m for m in infos)
+    assert not any("« Coordonnées »" in m for m in infos)
+    assert not any("« Classement par pertinence »" in m for m in infos)
+
+
+def test_s5_donnees_ambigues_et_techniques_restent_a_confirmer():
+    infos = c._informations_a_qualifier(_cartographie_tricv(), TEXTE_TRICV)
+    assert any("« Données de formulaire »" in m for m in infos)
+    assert any("« Journaux de connexion »" in m for m in infos)
+    assert any("« Adresse IP »" in m for m in infos)
+    assert any("« Questions et conversations des utilisateurs »" in m for m in infos)
+
+
+def test_s5_cv_anonyme_reste_a_confirmer():
+    carto = _cartographie_tricv()
+    carto.donnees = [DonneeTraitee(
+        nom="CV", categorie="contenu_utilisateur", personnes_concernees="Candidats", source="Candidats",
+        justification="CV anonyme sans identité.", statut_identification="confirmee")]
+    carto.supervision_humaine = SupervisionHumaine(presente="non")
+    infos = c._informations_a_qualifier(carto, "Les candidats envoient des CV anonymes.")
+    assert any("« CV »" in m for m in infos)
+
+
+def test_s5_questions_sur_donnees_transmises_au_modele_conservees():
+    carto = _cartographie_tricv()
+    carto.flux = [flux("Application", "Modele de langage", None, INCONNU, "confirme", donnees=["CV"])]
+    carto.supervision_humaine = SupervisionHumaine(presente="non")
+    infos = c._informations_a_qualifier(carto, TEXTE_TRICV)
+    assert any(m == "Données effectivement transmises à « Modele de langage » : à confirmer" for m in infos)
+
+
+def test_s2_supervision_presente_ajoute_questions_ciblees_sans_reponse():
+    infos = c._informations_a_qualifier(_cartographie_tricv(), TEXTE_TRICV)
+    assert "Le recruteur examine-t-il aussi les candidats écartés ou mal classés ?" in infos
+    assert "Le recruteur peut-il modifier ou annuler le classement ?" in infos
+    assert any("réelle capacité de décision" in m and "pouvoir effectif" in m for m in infos)
+    assert "Les candidats sont-ils informés et peuvent-ils contester une décision ?" in infos
+    assert not any("Constat" in m or "applicable" in m for m in infos)

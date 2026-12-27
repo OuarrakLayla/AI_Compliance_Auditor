@@ -5,6 +5,8 @@ Garde-fous dans ce module : un validateur nommé et un état complet sont exigé
 """
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +22,7 @@ from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, 
 import config
 from agents.critique import extraire_references
 from agents.evaluateur_risque import LIBELLES_G29
+from agents.heuristiques import norm
 from rag.search import articles_connus
 from schemas.audit import EtatAudit
 
@@ -61,13 +64,33 @@ def _tableau(lignes, largeurs, entete=GRIS):
     return t
 
 
+_VALEUR_INCONNUE = re.compile(r"^(?:non\s+precis\w*|non\s+determin\w*|inconnu\w*)$")
+
+
+def _valeur_inconnue(valeur) -> bool:
+    t = norm(str(valeur or "")).strip()
+    return not t or bool(_VALEUR_INCONNUE.match(t))
+
+
 def libelle_transferts(c) -> str:
-    """Une localisation hors UE établie ne qualifie pas le transfert ; « À vérifier » si un flux reste à vérifier."""
+    """Une localisation hors UE établie ne qualifie pas le transfert ; « À vérifier » si un flux reste à vérifier ; « Non déterminé » si une localisation ou un fournisseur est inconnu."""
     if c.a_transferts_hors_ue:
         return "Localisation hors UE établie : transfert à qualifier (art. 44 et suivants)"
+    flux = list(getattr(c, "flux", []) or [])
     a_verifier = bool(getattr(c, "transferts_a_verifier", False)) or any(
-        getattr(f, "statut_transfert", None) == "a_verifier" for f in c.flux)
-    return "À vérifier" if a_verifier else "Non"
+        getattr(f, "statut_transfert", None) == "a_verifier" for f in flux)
+    if a_verifier:
+        return "À vérifier"
+    localisation_inconnue = (not flux) or any(getattr(f, "hors_ue", None) is None for f in flux)
+    composants = getattr(c, "composants_ia_detail", []) or []
+    fournisseur_inconnu = any(
+        _valeur_inconnue(getattr(x, "fournisseur", None))
+        or _valeur_inconnue(getattr(x, "pays_hebergement", None))
+        for x in composants)
+    stockage_inconnu = any(
+        _valeur_inconnue(getattr(s, "pays", None))
+        for s in (getattr(c, "stockage", []) or []))
+    return "Non déterminé" if (localisation_inconnue or fournisseur_inconnu or stockage_inconnu) else "Non"
 
 
 def libelle_critere(cle: str, valeur, c) -> str:
@@ -144,13 +167,35 @@ def lignes_articles_cites(etat: EtatAudit) -> list[str]:
     return lignes
 
 
-def generer_pdf(etat: EtatAudit, validateur: str, commentaire: str = "") -> Path:
+def empreinte_sha256(chemin: Path) -> str:
+    """Empreinte SHA-256 hexadécimale d'un fichier (lecture par blocs)."""
+    h = hashlib.sha256()
+    with open(chemin, "rb") as f:
+        for bloc in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(bloc)
+    return h.hexdigest()
+
+
+def _synchroniser(chemin: Path) -> None:
+    try:
+        with open(chemin, "r+b") as f:
+            os.fsync(f.fileno())
+    except OSError:
+        # Certains systèmes de fichiers ne permettent pas fsync sur un fichier ouvert ainsi :
+        # le rapport reste valide, seul le niveau de durabilité immédiate n'est pas garanti.
+        pass
+
+
+def generer_pdf(etat: EtatAudit, validateur: str, commentaire: str = "",
+                chemin_cible: Path | None = None) -> Path:
     # Garde-fous : pas de rapport sans validateur identifié ni sans analyse complète.
     if not validateur or not validateur.strip():
         raise ValueError("Validation humaine requise : aucun validateur indiqué.")
     if etat.cartographie is None or etat.evaluation is None or etat.aipd is None:
         raise ValueError("Rapport incomplet : cartographie, évaluation et AIPD sont requises.")
-    Path(config.DOSSIER_RAPPORTS).mkdir(parents=True, exist_ok=True)
+    chemin = Path(chemin_cible) if chemin_cible is not None else (
+        Path(config.DOSSIER_RAPPORTS) / f"AIPD_{etat.id_execution}.pdf")
+    chemin.parent.mkdir(parents=True, exist_ok=True)
 
     st = getSampleStyleSheet()
     corps = ParagraphStyle("corps", parent=st["BodyText"], fontSize=10, leading=14)
@@ -160,7 +205,6 @@ def generer_pdf(etat: EtatAudit, validateur: str, commentaire: str = "") -> Path
     centre = ParagraphStyle("c", parent=corps, alignment=TA_CENTER)
 
     e, c, ev, aipd = etat.entree, etat.cartographie, etat.evaluation, etat.aipd
-    chemin = Path(config.DOSSIER_RAPPORTS) / f"AIPD_{etat.id_execution}.pdf"
     doc = SimpleDocTemplate(str(chemin), pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm,
                             topMargin=2 * cm, bottomMargin=2 * cm, title=aipd.titre)
     h = []
@@ -247,6 +291,11 @@ def generer_pdf(etat: EtatAudit, validateur: str, commentaire: str = "") -> Path
           _p("Ce rapport est une aide à la décision générée par un système d'IA. Il ne remplace pas l'avis "
              "du délégué à la protection des données ni une analyse juridique. La classification AI Act est "
              "prudente (dérogations de l'art. 6(3) non évaluées) ; le seuil de deux critères G29 est un "
-             "indicateur à apprécier selon le contexte du traitement.", petit)]
+             "indicateur à apprécier selon le contexte du traitement. Calendrier : règlement (UE) 2024/1689 "
+             "modifié par le règlement (UE) 2026/1744 ; article 6(2)/annexe III au 2 décembre 2027, "
+             "article 6(1)/annexe I au 2 août 2028, nouvelles interdictions de l'article 5 au 2 décembre 2026. "
+             "Le corpus RAG ne contient pas encore le règlement modificatif : les dates sont vérifiées par le "
+             "code mais les classifications restent à confirmer par une analyse humaine.", petit)]
     doc.build(h)
+    _synchroniser(chemin)
     return chemin

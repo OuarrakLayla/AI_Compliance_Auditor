@@ -89,6 +89,8 @@ RÈGLES DE FIABILITÉ
   indication suffisante dans la description.
 - Ne considère pas la supervision humaine comme présente
   si elle n'est pas explicitement décrite.
+- Ne présume pas qu'une supervision humaine décrite couvre
+  aussi les personnes écartées ou mal classées.
 - Le fait qu'un humain puisse consulter un résultat ne prouve
   pas nécessairement qu'il exerce une supervision effective.
 - Ne déduis pas l'existence d'un stockage si celui-ci n'est
@@ -822,6 +824,41 @@ def _phrases(texte: str) -> list[str]:
     return [p for p in re.split(r"(?<=[.!?])\s+|\n+", h.norm(texte)) if p.strip()]
 
 
+def _meme_pays(a: str, b: str) -> bool:
+    na, nb = h.norm(a).strip(), h.norm(b).strip()
+    return bool(na and nb and (na == nb or na in nb or nb in na))
+
+
+def _localisation_composant_explicite(
+    flux: Flux,
+    cartographie: Cartographie,
+) -> bool | None:
+    """Preuve de localisation issue du pays d'hébergement explicite du composant de destination."""
+
+    destination = h.norm(flux.destination).strip()
+    if not destination:
+        return None
+
+    for composant in cartographie.composants_ia_detail:
+        if h.norm(composant.nom).strip() != destination:
+            continue
+
+        pays_composant = str(composant.pays_hebergement or "").strip()
+        if _est_inconnu(pays_composant):
+            continue
+
+        pays_flux = str(flux.destination_pays or "").strip()
+        if not _est_inconnu(pays_flux) and not _meme_pays(pays_flux, pays_composant):
+            return False
+
+        if flux.hors_ue is True:
+            return bool(h.pays_hors_ue_confirme(pays_composant))
+        if flux.hors_ue is False:
+            return not h.pays_hors_ue_confirme(pays_composant)
+
+    return None
+
+
 def _noms_propres(cartographie: Cartographie, description: DescriptionSysteme) -> set[str]:
     """Composants que le pays d'hébergement déclaré localise : le système lui-même, ses
     composants d'IA et ses lieux de stockage. Ni les personnes (patients, médecins, parents,
@@ -867,6 +904,7 @@ def _localisation_etayee(
     texte: str,
     pays_declare: str,
     propres: set[str],
+    cartographie: Cartographie | None = None,
 ) -> bool:
     """Vrai si la localisation affirmée pour CE flux (hors_ue True ou False) est étayée.
 
@@ -891,6 +929,11 @@ def _localisation_etayee(
         and (h.pays_hors_ue_confirme(pays_declare) == bool(flux.hors_ue))
     ):
         return True
+
+    if cartographie is not None:
+        preuve_composant = _localisation_composant_explicite(flux, cartographie)
+        if preuve_composant is not None:
+            return preuve_composant
 
     # Lieu de stockage interne (« Stockage », « Base PostgreSQL ») : la phrase peut
     # dire « les données sont stockées en France » sans reprendre ce nom.
@@ -980,6 +1023,62 @@ def _ajouter_score(cartographie: Cartographie, texte: str) -> list[DonneeTraitee
     return donnees
 
 
+_CV_MANIFESTE = re.compile(r"\b(?:cv|curriculum vitae)\b")
+_COORDONNEES_MANIFESTES = re.compile(
+    r"\b(?:coordonnees?|contact|donnees? de contact|courriel|e-?mails?|telephone|"
+    r"numero de telephone|adresse (?:postale|e-?mail|electronique)|adresses? (?:postales?|e-?mails?))\b"
+)
+_CLASSEMENT = re.compile(r"\b(?:classement|ranking|palmares)\b")
+_NOMINATIF = re.compile(r"\bnominatif\w*\b")
+_ANONYMISATION = re.compile(r"\banonym\w*\b")
+
+
+def _cv_manifestement_personnel(donnee: DonneeTraitee, texte: str) -> bool:
+    cible = h.norm(f"{donnee.nom} {donnee.justification}")
+    if not _CV_MANIFESTE.search(cible) or _ANONYMISATION.search(cible):
+        return False
+    if re.search(r"\b(?:cv|curriculum vitae)\b[^.;!?\n]{0,35}\banonym", h.norm(texte)):
+        return False
+    return True
+
+
+def _coordonnees_manifestement_personnelles(donnee: DonneeTraitee) -> bool:
+    cible = h.norm(f"{donnee.nom} {donnee.justification}")
+    if re.search(r"\badresse\s+ip\b", cible):
+        return False
+    return bool(_COORDONNEES_MANIFESTES.search(cible))
+
+
+def _classement_nominatif_candidats(donnee: DonneeTraitee, texte: str) -> bool:
+    cible = h.norm(f"{donnee.nom} {donnee.justification}")
+    if not _CLASSEMENT.search(cible) and not _NOMINATIF.search(cible):
+        return False
+    contexte = h.norm(f"{donnee.personnes_concernees} {donnee.source}") + " " + cible
+    if "candidat" in contexte:
+        return True
+    return bool(_NOMINATIF.search(cible) and "candidat" in h.norm(texte))
+
+
+def questions_supervision_humaine(texte: str) -> list[str]:
+    """Questions ciblées sur la portée de la supervision, sans présumer des réponses."""
+    t = h.norm(texte or "")
+    recrutement = bool(re.search(
+        r"\b(?:recrut\w*|candidats?|curriculum vitae|cv|classement|preselection|emploi)\b", t))
+    if recrutement:
+        return [
+            "Le recruteur examine-t-il aussi les candidats écartés ou mal classés ?",
+            "Le recruteur peut-il modifier ou annuler le classement ?",
+            "Le recruteur dispose-t-il d'une réelle capacité de décision, c'est-à-dire d'un pouvoir effectif de décision ?",
+            "Les candidats sont-ils informés et peuvent-ils contester une décision ?",
+        ]
+    return [
+        "La personne chargée de la supervision examine-t-elle aussi les personnes écartées ou mal classées ?",
+        "Peut-elle modifier ou annuler la décision ou le classement ?",
+        "Dispose-t-elle d'une réelle capacité de décision, c'est-à-dire d'un pouvoir effectif de décision ?",
+        "Les personnes concernées sont-elles informées et peuvent-elles contester une décision ?",
+    ]
+
+
 def _informations_a_qualifier(cartographie: Cartographie, texte: str) -> list[str]:
     """Informations que le code exige de signaler quand le LLM les a affirmées ou oubliées.
 
@@ -1030,7 +1129,14 @@ def _informations_a_qualifier(cartographie: Cartographie, texte: str) -> list[st
     if cartographie.statut_donnees_personnelles != "non_identifiees" and not personnelles_ecrites:
         for d in cartographie.donnees:
             if d.categorie in ("contenu_utilisateur", "connexion_technique", "autre"):
+                if (_cv_manifestement_personnel(d, texte)
+                        or _coordonnees_manifestement_personnelles(d)
+                        or _classement_nominatif_candidats(d, texte)):
+                    continue
                 infos.append(f"Confirmer si les données « {d.nom} » contiennent des données personnelles")
+
+    if cartographie.supervision_humaine.presente == "oui":
+        infos.extend(questions_supervision_humaine(texte))
 
     return infos
 
@@ -1137,7 +1243,8 @@ def _garde_fous(
         if (
             description is not None
             and f.hors_ue is not None
-            and not _localisation_etayee(f, texte, description.pays_hebergement or "", propres)
+            and not _localisation_etayee(
+                f, texte, description.pays_hebergement or "", propres, cartographie=cartographie)
         ):
             maj_flux = {"hors_ue": None, "destination_pays": INCONNU}
             if f.hors_ue is True:
@@ -1153,7 +1260,7 @@ def _garde_fous(
             and not _est_inconnu(f.destination_pays)
             and not _localisation_etayee(
                 f.model_copy(update={"hors_ue": h.pays_hors_ue_confirme(f.destination_pays)}),
-                texte, description.pays_hebergement or "", propres)
+                texte, description.pays_hebergement or "", propres, cartographie=cartographie)
         ):
             f = f.model_copy(update={"destination_pays": INCONNU})
 
@@ -1239,41 +1346,28 @@ def executer(
             "La description du système est absente de EtatAudit."
         )
 
-    mode_mock = (
-        getattr(config, "LLM_MODE", "mock") == "mock"
+    # --------------------------------------------------------
+    # 11.1 Exécution : LLM configuré, ou réponse simulée si LLM_MODE == "mock"
+    #      (appeler_json trace l'étape « agent1 » dans les deux modes)
+    # --------------------------------------------------------
+
+    cartographie = appeler_json(
+        systeme=SYSTEM_PROMPT,
+        utilisateur=(
+            "Voici la description du système à cartographier :\n\n"
+            + _texte_description(description)
+            + "\n\nProduis une cartographie complète et prudente."
+        ),
+        schema=Cartographie,
+        modele=config.MODELE_PETIT,
+        mock=lambda: _mock(description),
+        etape="agent1",
+        id_execution=etat.id_execution,
+        temperature=0.0,
     )
 
     # --------------------------------------------------------
-    # 11.1 Exécution en mode mock
-    # --------------------------------------------------------
-
-    if mode_mock:
-
-        cartographie = _mock(description)
-
-    # --------------------------------------------------------
-    # 11.2 Exécution avec le modèle Gemini configuré
-    # --------------------------------------------------------
-
-    else:
-
-        cartographie = appeler_json(
-            systeme=SYSTEM_PROMPT,
-            utilisateur=(
-                "Voici la description du système à cartographier :\n\n"
-                + _texte_description(description)
-                + "\n\nProduis une cartographie complète et prudente."
-            ),
-            schema=Cartographie,
-            modele=config.MODELE_PETIT,
-            mock=lambda: _mock(description),
-            etape="cartographe",
-            id_execution=etat.id_execution,
-            temperature=0.0,
-        )
-
-    # --------------------------------------------------------
-    # 11.3 Application des garde-fous
+    # 11.2 Application des garde-fous
     # --------------------------------------------------------
 
     cartographie = _garde_fous(cartographie, description)
